@@ -55,11 +55,13 @@ datasets_official_code/
 .claude/
 *.claude/
 
-# Generated files
-test_trajectory.png
+# Generated files (trajectory projection test outputs)
+test_trajectory*.png
 trajectory*.png
-*.jpg
-*.png
+
+# But allow images in docs/
+!docs/**/*.png
+!docs/**/*.jpg
 
 # OS
 .DS_Store

@@ -1,5 +1,7 @@
 # LabelCoc - 自动驾驶视频标注工具
 
+> **🤖 AI Assistant Note**: 请参考 [`.claude/PROJECT_GUIDELINES.md`](.claude/PROJECT_GUIDELINES.md) 了解项目文件组织规范和开发标准（测试、示例、文档的存放位置）。
+
 ## 项目概述
 
 一个用于自动驾驶数据集的多相机视频标注工具，支持6相机同步播放、实时车辆数据显示、关键帧行为推理文本标注。
@@ -104,11 +106,11 @@ LabelCoc/
 
 ## 开发规范
 
-见 [DEVELOPMENT.md](DEVELOPMENT.md)
+见 [docs/development/DEVELOPMENT.md](docs/development/DEVELOPMENT.md)
 
 ## 数据格式
 
-见 [DATA_FORMAT.md](DATA_FORMAT.md)
+见 [docs/data/DATA_FORMAT.md](docs/data/DATA_FORMAT.md)
 
 ## 更新日志
 

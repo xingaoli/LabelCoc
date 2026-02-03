@@ -3,6 +3,7 @@
 from PySide6.QtCore import Qt, Signal, Slot, QTimer
 from PySide6.QtGui import QImage, QPixmap
 from PySide6.QtWidgets import (
+    QCheckBox,
     QComboBox,
     QGridLayout,
     QLabel,
@@ -15,6 +16,8 @@ from PySide6.QtWidgets import (
 
 import cv2
 import numpy as np
+
+from ui.widgets.drawing_label import DrawingLabel
 
 
 class MultiCameraPlayer(QWidget):
@@ -55,6 +58,7 @@ class MultiCameraPlayer(QWidget):
 
         self.video_managers = {}  # camera_name -> VideoManager
         self.current_video_uuid = None
+        self.current_clip_id = None  # Store clip_id for trajectory loading
         self.current_frame_number = 0
         self.fps = 30.0
         self.total_frames = 0
@@ -64,6 +68,13 @@ class MultiCameraPlayer(QWidget):
         self.skip_frames = 5  # Skip frames for playback (default 5 frames)
         self.playback_timer = QTimer()
         self.playback_timer.timeout.connect(self._on_playback_tick)
+
+        # Trajectory projection support
+        self.trajectory_enabled = False
+        self.egomotion_data = None
+        self.camera_intrinsics = {}  # camera_name -> intrinsics
+        self.camera_extrinsics = {}  # camera_name -> extrinsics
+        self.ftheta_cameras = {}  # camera_name -> FThetaCamera
 
         self._init_ui()
 
@@ -86,6 +97,13 @@ class MultiCameraPlayer(QWidget):
         self.jump_combo.setCurrentText("5 frames")
         self.jump_combo.currentTextChanged.connect(self._on_jump_changed)
         control_layout.addWidget(self.jump_combo)
+
+        # Trajectory display toggle
+        control_layout.addWidget(QLabel("  Trajectory:"))
+        self.trajectory_checkbox = QCheckBox("Show")
+        self.trajectory_checkbox.setChecked(False)
+        self.trajectory_checkbox.stateChanged.connect(self._on_trajectory_toggled)
+        control_layout.addWidget(self.trajectory_checkbox)
 
         control_layout.addStretch()
         layout.addLayout(control_layout)
@@ -124,7 +142,7 @@ class MultiCameraPlayer(QWidget):
             container_layout.addWidget(label)
 
             # Display
-            display = QLabel()
+            display = DrawingLabel()
             display.setAlignment(Qt.AlignmentFlag.AlignCenter)
             display.setStyleSheet("background-color: black; color: white;")
             display.setMinimumSize(200, 120)  # Adjusted for 3-column layout
@@ -201,6 +219,98 @@ class MultiCameraPlayer(QWidget):
         # Parse jump value
         self.skip_frames = int(jump_text.split()[0])
 
+    def _on_trajectory_toggled(self, state: int):
+        """Handle trajectory checkbox toggle.
+
+        Args:
+            state: Checkbox state (Qt.Checked or Qt.Unchecked)
+        """
+        self.trajectory_enabled = (state == Qt.CheckState.Checked.value)
+        # Refresh current frame to update trajectory display
+        if self.current_video_uuid:
+            self.go_to_frame(self.current_frame_number)
+
+    def _load_trajectory_data(self, clip_id: str):
+        """Load trajectory projection data for a clip.
+
+        Args:
+            clip_id: Clip ID to load data for
+        """
+        try:
+            from utils.data_loaders import load_egomotion, load_camera_intrinsics, load_camera_extrinsics
+            from utils.camera.ftheta import FThetaCamera
+
+            # Load egomotion data
+            self.egomotion_data = load_egomotion(clip_id)
+
+            # Load camera calibration for front cameras
+            front_cameras = ['camera_front_wide_120fov', 'camera_front_tele_30fov']
+            for camera_name in front_cameras:
+                try:
+                    intrinsics = load_camera_intrinsics(clip_id, camera_name)
+                    extrinsics = load_camera_extrinsics(clip_id, camera_name)
+
+                    self.camera_intrinsics[camera_name] = intrinsics
+                    self.camera_extrinsics[camera_name] = extrinsics
+                    self.ftheta_cameras[camera_name] = FThetaCamera.from_numpy(intrinsics)
+                except Exception as e:
+                    print(f"Failed to load calibration for {camera_name}: {e}")
+
+            print(f"Loaded trajectory data for clip {clip_id}")
+
+        except Exception as e:
+            print(f"Failed to load trajectory data: {e}")
+            self.egomotion_data = None
+            self.camera_intrinsics = {}
+            self.camera_extrinsics = {}
+            self.ftheta_cameras = {}
+
+    def _compute_trajectory_projection(self, camera_name: str, frame_number: int):
+        """Compute trajectory projection for a camera and frame.
+
+        Args:
+            camera_name: Camera name
+            frame_number: Current frame number
+
+        Returns:
+            (pixel_coords, valid_mask) tuple or None if not available
+        """
+        if not self.trajectory_enabled:
+            return None
+
+        if camera_name not in self.ftheta_cameras:
+            return None
+
+        try:
+            from utils.trajectory_projection import project_future_trajectory
+
+            # Calculate t0 timestamp (microseconds)
+            t0_timestamp = int(frame_number / self.fps * 1_000_000)
+
+            # Compute trajectory projection
+            pixel_coords, valid_mask, _ = project_future_trajectory(
+                egomotion_data=self.egomotion_data,
+                t0_timestamp=t0_timestamp,
+                future_duration=5.0,
+                time_interval=0.1,
+                camera_intrinsics=self.camera_intrinsics[camera_name],
+                camera_extrinsics=self.camera_extrinsics[camera_name],
+                ftheta_camera=self.ftheta_cameras[camera_name]
+            )
+
+            if valid_mask.sum() > 0:
+                print(f"[Trajectory] Frame {frame_number}: {valid_mask.sum()} valid points for {camera_name}")
+            else:
+                print(f"[Trajectory] Frame {frame_number}: No valid points for {camera_name}")
+
+            return pixel_coords, valid_mask
+
+        except Exception as e:
+            print(f"[Trajectory] Projection failed for {camera_name}: {e}")
+            import traceback
+            traceback.print_exc()
+            return None
+
     def set_video_managers(self, video_managers: dict):
         """Set video managers for all cameras.
 
@@ -209,20 +319,26 @@ class MultiCameraPlayer(QWidget):
         """
         self.video_managers = video_managers
 
-    def load_videos(self, video_uuid: str) -> bool:
+    def load_videos(self, video_uuid: str, clip_id: str = None) -> bool:
         """Load videos for all cameras.
 
         Args:
             video_uuid: UUID of the video to load
+            clip_id: Optional clip_id for trajectory projection
 
         Returns:
             True if at least one camera loaded successfully
         """
         self.current_video_uuid = video_uuid
+        self.current_clip_id = clip_id
         self.current_frame_number = 0
         # Reset timing info - will be set from first loaded video
         self.fps = 30.0
         self.total_frames = 0
+
+        # Load trajectory data if clip_id is provided
+        if clip_id:
+            self._load_trajectory_data(clip_id)
 
         # Get current layout
         layout_name = self.layout_combo.currentText()
@@ -423,6 +539,29 @@ class MultiCameraPlayer(QWidget):
         if not display or frame is None:
             return
 
+        # Clear previous overlays
+        display.clear_overlays()
+
+        # Compute and draw trajectory for front cameras
+        if self.trajectory_enabled and camera_name in ['camera_front_wide_120fov', 'camera_front_tele_30fov']:
+            trajectory_result = self._compute_trajectory_projection(camera_name, self.current_frame_number)
+
+            if trajectory_result is not None:
+                pixel_coords, valid_mask = trajectory_result
+
+                # Filter valid points
+                if valid_mask.sum() > 0:
+                    valid_coords = pixel_coords[valid_mask]
+                    display.add_trajectory(
+                        valid_coords,
+                        config={
+                            'start_color': (0, 255, 0),  # Green
+                            'end_color': (255, 0, 0),    # Red
+                            'line_width': 3,
+                            'show_markers': True,
+                        }
+                    )
+
         # Convert BGR to RGB
         rgb_frame = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
 
@@ -431,15 +570,11 @@ class MultiCameraPlayer(QWidget):
         bytes_per_line = ch * w
         qimage = QImage(rgb_frame.data, w, h, bytes_per_line, QImage.Format.Format_RGB888)
 
-        # Scale to label size
+        # Create pixmap
         pixmap = QPixmap.fromImage(qimage)
-        scaled_pixmap = pixmap.scaled(
-            display.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
-        )
 
-        display.setPixmap(scaled_pixmap)
+        # Set pixmap (DrawingLabel will handle overlay rendering)
+        display.set_pixmap(pixmap)
 
     def _update_frame_info(self):
         """Update frame info label."""

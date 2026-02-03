@@ -9,6 +9,7 @@ import numpy as np
 import scipy.spatial.transform as spt
 from typing import Tuple, List
 import torch
+import pandas as pd
 
 from utils.camera.ftheta import FThetaCamera
 from utils.camera.base import CameraBase
@@ -16,15 +17,16 @@ from utils.interpolation import interpolate_rigid_transform
 
 
 def get_interpolated_trajectory(
-    egomotion_data: np.ndarray,
+    egomotion_data,
     query_timestamps: np.ndarray
 ) -> tuple:
     """
     使用插值获取任意时刻的轨迹位姿
 
     Args:
-        egomotion_data: egomotion数组，shape (N, 8)
-                       列: [timestamp, x, y, z, qx, qy, qz, qw]
+        egomotion_data: egomotion数据（DataFrame或numpy数组）
+                       DataFrame列: [timestamp, x, y, z, qx, qy, qz, qw]
+                       或numpy数组shape (N, 8)
         query_timestamps: 查询时间戳数组，shape (M,) 微秒
 
     Returns:
@@ -32,9 +34,16 @@ def get_interpolated_trajectory(
                - rotations: scipy.spatial.transform.Rotation对象
                - positions: ndarray (M, 3)
     """
-    timestamps = egomotion_data[:, 0].astype(np.int64)
-    positions = egomotion_data[:, 1:4].astype(np.float64)
-    quaternions = egomotion_data[:, 4:8].astype(np.float64)
+    # 处理pandas DataFrame或numpy数组
+    if isinstance(egomotion_data, pd.DataFrame):
+        timestamps = egomotion_data['timestamp'].values.astype(np.int64)
+        positions = egomotion_data[['x', 'y', 'z']].values.astype(np.float64)
+        quaternions = egomotion_data[['qx', 'qy', 'qz', 'qw']].values.astype(np.float64)
+    else:
+        # numpy数组
+        timestamps = egomotion_data[:, 0].astype(np.int64)
+        positions = egomotion_data[:, 1:4].astype(np.float64)
+        quaternions = egomotion_data[:, 4:8].astype(np.float64)
 
     return interpolate_rigid_transform(timestamps, positions, quaternions, query_timestamps)
 

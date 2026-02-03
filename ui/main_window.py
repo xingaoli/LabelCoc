@@ -260,8 +260,8 @@ class MainWindow(QMainWindow):
             else:
                 self.vehicle_data_panel.clear_data()
 
-            # Load videos in player
-            self.multi_camera_player.load_videos(video.uuid)
+            # Load videos in player (pass clip_id for trajectory projection)
+            self.multi_camera_player.load_videos(video.uuid, clip_id=video.uuid)
 
             # Load or create annotation file
             if self.annotation_manager.annotation_exists(video):
@@ -320,8 +320,8 @@ class MainWindow(QMainWindow):
                     if self.video_managers[camera_name].load_video(camera_videos[0]):
                         loaded_count += 1
 
-        # Update player display
-        self.multi_camera_player.load_videos(self.current_video_uuid)
+        # Update player display (pass clip_id for trajectory projection)
+        self.multi_camera_player.load_videos(self.current_video_uuid, clip_id=self.current_video_uuid)
 
         self.status_bar.showMessage(f"Layout changed: Loaded {loaded_count} cameras")
 

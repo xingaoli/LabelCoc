@@ -1,5 +1,202 @@
 # 项目开发日志
 
+## 2026-02-03 项目规范文档化
+
+**文档更新**：
+- README.md 添加 AI 助手提示，指向 `.claude/PROJECT_GUIDELINES.md`
+- 修复文档路径引用（DEVELOPMENT.md → docs/development/DEVELOPMENT.md）
+- 确保未来 AI 会话能发现项目组织标准
+
+**目的**：
+- 跨 AI 会话保持项目文件组织一致性
+- 自动发现测试、示例、文档的存放规范
+- 避免根目录临时文件混乱
+
+---
+
+## 2026-02-03 项目整理与轨迹投影功能完成
+
+### 今日完成
+
+#### ✅ 轨迹投影功能完整实现
+
+**核心功能**：
+- 自车未来运动轨迹投影到前视摄像头
+- 坐标系转换：World → Ego-t0 → Camera → Pixel
+- 时间插值：Cubic Spline (位置) + SLERP (旋转)
+- FTheta鱼眼相机模型支持
+- 真实数据测试通过（94%投影有效点）
+
+**UI集成**：
+- MultiCameraPlayer集成轨迹显示
+- DrawingLabel组件支持轨迹叠加绘制
+- 复选框控制轨迹开关
+- 实时更新轨迹投影
+- 支持front_wide和front_tele前视相机
+
+**可视化效果**：
+- 轨迹线：渐变色（绿色当前 → 红色5秒后）
+- 起点：绿色圆圈标记
+- 终点：红色星形标记
+- 方向箭头：黄色箭头指示轨迹方向
+
+**技术实现**：
+```
+新增文件：
+├── utils/
+│   ├── camera/
+│   │   ├── base.py              # 相机基类
+│   │   └── ftheta.py            # FTheta相机模型
+│   ├── interpolation.py         # 时间插值
+│   ├── trajectory_projection.py # 轨迹投影
+│   └── data_loaders.py          # 数据加载
+├── ui/widgets/
+│   └── drawing_label.py         # 轨迹叠加组件
+└── examples/
+    └── demo_trajectory_projection.py  # Demo脚本
+```
+
+#### ✅ 项目目录结构重组
+
+**问题**：根目录文件混乱，test文件散落，md文件过多且重复
+
+**解决方案**：
+1. **创建标准目录结构**
+   - `docs/` - 分类存放文档
+   - `examples/` - 示例代码
+   - `tests/` - 测试文件
+
+2. **移动测试文件**
+   - 所有 `test_*.py` 移至 `tests/` 目录
+   - 保持测试功能完整性
+
+3. **整理文档**
+   - `docs/development/` - 开发相关文档
+     - DEVELOPMENT.md
+     - PROJECT_STRUCTURE.md
+   - `docs/data/` - 数据格式文档
+     - DATA_FORMAT.md
+   - `docs/features/` - 功能特性文档
+     - trajectory_projection.md（合并3个轨迹投影文档）
+
+4. **删除冗余文件**
+   - `dataset.py`（空文件）
+   - `ERROR_REPORT.md`（问题已解决）
+   - `PROJECT_STATUS.md`（临时文件）
+   - `UI_INTEGRATION_PLAN.md`（已完成）
+   - `TRAJECTORY_PROJECTION_README.md`（已合并）
+   - `TRAJECTORY_PROJECTION_SUMMARY.md`（已合并）
+
+5. **移动Demo脚本**
+   - `demo_trajectory_projection.py` → `examples/`
+
+**最终根目录文件**：
+```
+LabelCoc/
+├── main.py                 # 应用入口
+├── README.md               # 项目概述
+├── CHANGELOG.md           # 更新日志
+└── TODO.md                # 待办事项
+```
+
+#### ✅ 依赖管理优化
+
+**CPU版PyTorch配置**：
+```toml
+[tool.uv.sources]
+torch = { index = "torch-cpu" }
+
+[[tool.uv.index]]
+name = "torch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+```
+
+**好处**：
+- 只安装CPU版本（无需GPU）
+- 包体积更小（~200MB vs ~2GB）
+- 安装速度更快
+- 功能完全满足需求
+
+**新增依赖**：
+- torch>=2.0.0 (CPU版)
+- scipy>=1.10.0 (插值、旋转)
+- matplotlib>=3.7.0 (可视化)
+
+### 技术变更
+
+#### 关键文件修改
+
+**ui/widgets/multi_camera_player.py**:
+- 替换QLabel为DrawingLabel支持轨迹叠加
+- 添加轨迹数据加载（egomotion + 相机标定）
+- 添加轨迹投影计算
+- 添加"Trajectory: Show"复选框控制
+- 修改`_update_display()`集成轨迹绘制
+
+**ui/widgets/drawing_label.py**:
+- 实现轨迹叠加绘制功能
+- 支持渐变色轨迹线
+- 支持起点、终点、方向箭头标记
+- 自动坐标转换（原始图像坐标 → 屏幕坐标）
+
+**utils/trajectory_projection.py**:
+- 实现完整的坐标系转换链
+- 支持pandas DataFrame和numpy数组输入
+- 时间插值获取轨迹位姿
+- FTheta相机投影
+
+**utils/data_loaders.py**:
+- 支持PhysicalAI数据集格式
+- 从zip/parquet加载数据
+- 相机标定数据加载
+- 自动缓存视频文件
+
+**pyproject.toml**:
+- 添加torch、scipy、matplotlib依赖
+- 配置CPU版PyTorch索引
+
+### 测试结果
+
+**轨迹投影测试**（clip_id: 0a0684be-9eb3-4431-a4e7-df826224c6be）:
+```
+时间戳范围: -0.19s ~ 79.64s
+Egomotion记录: 2402条
+相机: 前视wide 120fov, 分辨率: 1920x1080
+
+未来轨迹: 5秒，0.1秒间隔（50个点）
+有效投影: 47/50点（94%）
+像素范围:
+  X: [944.4, 953.9]  图像中心偏右
+  Y: [525.9, 979.9]  从上方到下方
+```
+
+### 当前状态
+
+✅ 轨迹投影功能完整实现并测试通过
+✅ UI集成完成，轨迹可实时显示
+✅ 项目目录结构清晰、规范
+✅ 依赖管理优化，使用CPU版PyTorch
+✅ 文档整理完成，分类清晰
+
+### 已知问题
+
+无重大问题
+
+### 后续计划
+
+#### 短期（优先级中）
+- [ ] 性能优化：缓存轨迹计算结果
+- [ ] 添加轨迹参数配置（时长、间隔等）
+- [ ] 支持更多相机类型
+
+#### 长期（优先级低）
+- [ ] 轨迹预测算法（恒速模型、卡尔曼滤波等）
+- [ ] 历史轨迹显示
+- [ ] 批量处理GPU加速
+
+---
+
 ## 2026-02-02 按需加载与布局优化
 
 ### 今日完成

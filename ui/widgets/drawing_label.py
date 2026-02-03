@@ -73,6 +73,12 @@ class DrawingLabel(QLabel):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
 
+        # 保存缩放和偏移信息用于坐标转换
+        self._scale_x = 1.0
+        self._scale_y = 1.0
+        self._offset_x = 0
+        self._offset_y = 0
+
         # 1. 绘制背景图像
         if self._background_pixmap:
             # 缩放pixmap以填充label
@@ -83,9 +89,13 @@ class DrawingLabel(QLabel):
             )
 
             # 居中显示
-            x = (self.width() - scaled_pixmap.width()) // 2
-            y = (self.height() - scaled_pixmap.height()) // 2
-            painter.drawPixmap(x, y, scaled_pixmap)
+            self._offset_x = (self.width() - scaled_pixmap.width()) // 2
+            self._offset_y = (self.height() - scaled_pixmap.height()) // 2
+            painter.drawPixmap(self._offset_x, self._offset_y, scaled_pixmap)
+
+            # 计算缩放比例
+            self._scale_x = scaled_pixmap.width() / self._background_pixmap.width()
+            self._scale_y = scaled_pixmap.height() / self._background_pixmap.height()
 
         # 2. 绘制叠加元素
         for item in self.overlay_items:
@@ -115,11 +125,15 @@ class DrawingLabel(QLabel):
 
         # 绘制轨迹线段
         for i in range(len(coords) - 1):
-            if not self._is_point_visible(coords[i]) or not self._is_point_visible(coords[i+1]):
+            # 转换原始坐标到屏幕坐标
+            x1, y1 = self._transform_coord(coords[i][0], coords[i][1])
+            x2, y2 = self._transform_coord(coords[i+1][0], coords[i+1][1])
+
+            if not self._is_point_visible_screen(x1, y1) or not self._is_point_visible_screen(x2, y2):
                 continue
 
-            p1 = QPointF(coords[i][0], coords[i][1])
-            p2 = QPointF(coords[i+1][0], coords[i+1][1])
+            p1 = QPointF(x1, y1)
+            p2 = QPointF(x2, y2)
 
             # 设置颜色（带透明度）
             color = colors[i]
@@ -139,7 +153,7 @@ class DrawingLabel(QLabel):
 
         Args:
             painter: QPainter对象
-            coords: 轨迹坐标
+            coords: 轨迹坐标（原始图像坐标）
             colors: 颜色数组
             config: 配置字典
         """
@@ -147,29 +161,32 @@ class DrawingLabel(QLabel):
             return
 
         # 起点（绿色圆圈）
-        if self._is_point_visible(coords[0]):
+        x0, y0 = self._transform_coord(coords[0][0], coords[0][1])
+        if self._is_point_visible_screen(x0, y0):
             start_color = config['start_color']
             painter.setBrush(QBrush(QColor(start_color[0], start_color[1], start_color[2])))
             painter.setPen(Qt.NoPen)
-            painter.drawEllipse(
-                QPointF(coords[0][0], coords[0][1]),
-                8, 8
-            )
+            painter.drawEllipse(QPointF(x0, y0), 8, 8)
 
         # 终点（红色星形）
-        if len(coords) > 1 and self._is_point_visible(coords[-1]):
-            end_color = config['end_color']
-            painter.setBrush(QBrush(QColor(end_color[0], end_color[1], end_color[2])))
-            painter.setPen(Qt.NoPen)
-            self._draw_star(painter, coords[-1][0], coords[-1][1], 10)
+        if len(coords) > 1:
+            x_end, y_end = self._transform_coord(coords[-1][0], coords[-1][1])
+            if self._is_point_visible_screen(x_end, y_end):
+                end_color = config['end_color']
+                painter.setBrush(QBrush(QColor(end_color[0], end_color[1], end_color[2])))
+                painter.setPen(Qt.NoPen)
+                self._draw_star(painter, x_end, y_end, 10)
 
         # 方向箭头（在轨迹中点）
         if len(coords) > 2:
             mid_idx = len(coords) // 2
-            if self._is_point_visible(coords[mid_idx]) and self._is_point_visible(coords[mid_idx+1]):
-                # 计算箭头方向
-                dx = coords[mid_idx+1][0] - coords[mid_idx][0]
-                dy = coords[mid_idx+1][1] - coords[mid_idx][1]
+            x_mid1, y_mid1 = self._transform_coord(coords[mid_idx][0], coords[mid_idx][1])
+            x_mid2, y_mid2 = self._transform_coord(coords[mid_idx+1][0], coords[mid_idx+1][1])
+
+            if self._is_point_visible_screen(x_mid1, y_mid1) and self._is_point_visible_screen(x_mid2, y_mid2):
+                # 计算箭头方向（使用屏幕坐标）
+                dx = x_mid2 - x_mid1
+                dy = y_mid2 - y_mid1
                 length = np.sqrt(dx*dx + dy*dy)
 
                 if length > 0:
@@ -183,7 +200,7 @@ class DrawingLabel(QLabel):
                     painter.setPen(QPen(QColor(0, 0, 0), 1))
                     self._draw_arrow(
                         painter,
-                        coords[mid_idx][0], coords[mid_idx][1],
+                        x_mid1, y_mid1,
                         dx, dy,
                         8
                     )
@@ -285,4 +302,32 @@ class DrawingLabel(QLabel):
             是否可见
         """
         x, y = coord
+        return 0 <= x < self.width() and 0 <= y < self.height()
+
+    def _transform_coord(self, x, y):
+        """
+        将原始图像坐标转换为屏幕坐标
+
+        Args:
+            x, y: 原始图像坐标
+
+        Returns:
+            (screen_x, screen_y) 屏幕坐标
+        """
+        if not hasattr(self, '_scale_x'):
+            return x, y
+        screen_x = x * self._scale_x + self._offset_x
+        screen_y = y * self._scale_y + self._offset_y
+        return screen_x, screen_y
+
+    def _is_point_visible_screen(self, x, y):
+        """
+        检查屏幕坐标点是否在可见范围内
+
+        Args:
+            x, y: 屏幕坐标
+
+        Returns:
+            是否可见
+        """
         return 0 <= x < self.width() and 0 <= y < self.height()
