@@ -1,0 +1,2 @@
+
+=== SUCCESS: Application started without errors ===
