@@ -9,8 +9,12 @@ import json
 from pathlib import Path
 from typing import Dict, Tuple, Optional
 
-# 数据根目录
-DATA_ROOT = Path("/home/xingao/data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar")
+# 加载环境变量
+from dotenv import load_dotenv
+load_dotenv()
+
+# 数据根目录（从环境变量读取）
+DATA_ROOT = Path(os.getenv("DATA_ROOT", "/home/xingao/data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar"))
 
 
 def load_egomotion(clip_id: str) -> pd.DataFrame:

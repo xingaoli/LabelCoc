@@ -112,7 +112,7 @@ pixel_coords, valid_mask, timestamps = project_future_trajectory(
 ### Demo脚本
 
 ```bash
-cd /home/xingao/code/LabelCoc
+# 在项目根目录执行
 python examples/demo_trajectory_projection.py \
     --clip_id 0a0684be-9eb3-4431-a4e7-df826224c6be \
     --frame_number 300 \

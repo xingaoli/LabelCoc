@@ -29,6 +29,10 @@ ENV/
 env/
 virtualenv/
 
+# Environment variables
+.env
+.env.local
+
 # IDEs
 .idea/
 .vscode/
