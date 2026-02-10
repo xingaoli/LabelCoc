@@ -72,7 +72,7 @@ LabelCoc/
 4. 轨迹会自动显示在前视相机上
 
 **显示效果**：
-- 轨迹线：渐变色（绿色当前 → 红色5秒后）
+- 轨迹线：渐变色（绿色当前 → 红色6秒后）
 - 起点：绿色圆圈
 - 终点：红色星形
 - 方向：黄色箭头
@@ -96,8 +96,8 @@ t0_timestamp = int(frame_number / fps * 1_000_000)  # 微秒
 pixel_coords, valid_mask, timestamps = project_future_trajectory(
     egomotion_data=egomotion_data,
     t0_timestamp=t0_timestamp,
-    future_duration=5.0,      # 未来5秒
-    time_interval=0.1,        # 0.1秒间隔（共50个点）
+    future_duration=6.0,      # 未来6秒
+    time_interval=0.1,        # 0.1秒间隔（共60个点）
     camera_intrinsics=camera_intrinsics,
     camera_extrinsics=camera_extrinsics,
     ftheta_camera=ftheta_camera
@@ -116,7 +116,7 @@ pixel_coords, valid_mask, timestamps = project_future_trajectory(
 python examples/demo_trajectory_projection.py \
     --clip_id 0a0684be-9eb3-4431-a4e7-df826224c6be \
     --frame_number 300 \
-    --future_duration 5.0 \
+    --future_duration 6.0 \
     --time_interval 0.1 \
     --camera front_wide \
     --output trajectory.png
@@ -179,8 +179,8 @@ Egomotion记录: 2402条
 相机: 前视wide 120fov
 分辨率: 1920x1080
 
-未来轨迹: 5秒，0.1秒间隔（50个点）
-有效投影: 47/50点（94%）
+未来轨迹: 6秒，0.1秒间隔（60个点）
+有效投影: 57/60点（95%）
 像素范围:
   X: [944.4, 953.9]  图像中心偏右
   Y: [525.9, 979.9]  从上方到下方

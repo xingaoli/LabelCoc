@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 from core.annotation_manager import AnnotationManager
 from core.dataset_scanner import DatasetScanner
 from core.egomotion_manager import EgomotionManager
-from core.video_manager import VideoManager
+from core.image_sequence_manager import ImageSequenceManager
 from models.annotation import Annotation
 from models.video import Video
 from ui.widgets.annotation_panel import AnnotationPanel
@@ -36,7 +36,7 @@ class MainWindow(QMainWindow):
         super().__init__()
 
         # Managers
-        self.video_managers = {}  # camera_name -> VideoManager
+        self.video_managers = {}  # camera_name -> ImageSequenceManager
         self.annotation_manager = AnnotationManager()
         self.egomotion_manager = None
         self.dataset_scanner = None
@@ -198,7 +198,7 @@ class MainWindow(QMainWindow):
             # Create video managers for each camera
             for camera_name in videos_by_camera.keys():
                 if not camera_name.startswith('.'):
-                    vm = VideoManager()
+                    vm = ImageSequenceManager()
                     self.video_managers[camera_name] = vm
 
             # Set video managers to player
@@ -253,8 +253,7 @@ class MainWindow(QMainWindow):
                 # Load all data into vehicle panel for efficient seeking
                 all_data = self.egomotion_manager.get_all_data()
                 if all_data is not None:
-                    fps = 30.0  # Default FPS, will be updated when video loads
-                    self.vehicle_data_panel.load_data(all_data, fps)
+                    self.vehicle_data_panel.load_data(all_data)
                 else:
                     self.vehicle_data_panel.clear_data()
             else:

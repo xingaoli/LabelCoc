@@ -12,14 +12,7 @@ except ImportError:
 # 导入轨迹投影相关模块
 from utils.camera.base import CameraBase
 from utils.camera.ftheta import FThetaCamera
-from utils.interpolation import (
-    InterpolationMethod,
-    create_interpolant,
-    interpolate_pose,
-    interpolate_rigid_transform
-)
 from utils.trajectory_projection import (
-    get_interpolated_trajectory,
     transform_to_ego_t0_frame,
     build_rigid_transform_from_extrinsics,
     transform_to_camera_frame,
@@ -33,11 +26,6 @@ __all__ = [
     "get_relative_path",
     "CameraBase",
     "FThetaCamera",
-    "InterpolationMethod",
-    "create_interpolant",
-    "interpolate_pose",
-    "interpolate_rigid_transform",
-    "get_interpolated_trajectory",
     "transform_to_ego_t0_frame",
     "build_rigid_transform_from_extrinsics",
     "transform_to_camera_frame",

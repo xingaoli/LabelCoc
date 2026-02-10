@@ -1,9 +1,7 @@
 """Vehicle data display panel with real-time line charts."""
 
 import numpy as np
-from PySide6.QtWidgets import QHBoxLayout, QLabel, QFrame, QWidget, QVBoxLayout
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QFont
+from PySide6.QtWidgets import QHBoxLayout, QLabel, QWidget, QVBoxLayout
 import pyqtgraph as pg
 import pandas as pd
 
@@ -22,7 +20,6 @@ class VehicleDataPanel(QWidget):
         self.all_speed_data = None
         self.all_acceleration_data = None
         self.all_steering_data = None
-        self.all_throttle_data = None
 
         self.current_frame_number = 0
         self.total_frames = 0
@@ -41,7 +38,7 @@ class VehicleDataPanel(QWidget):
         title.setStyleSheet("font-size: 12px;")
         layout.addWidget(title)
 
-        # Create 4 plot widgets in a row
+        # Create 3 plot widgets in a row
         h_layout = QHBoxLayout()
         h_layout.setSpacing(8)
 
@@ -67,14 +64,6 @@ class VehicleDataPanel(QWidget):
             "Steer",
             (-0.01, 0.01),  # curvature range
             color="#2196F3",  # Blue
-        )
-
-        # 4. Throttle plot
-        self.throt_plot = self._create_plot(
-            h_layout,
-            "Throt",
-            (0, 100),  # percentage range
-            color="#F44336",  # Red
         )
 
         layout.addLayout(h_layout)
@@ -129,12 +118,14 @@ class VehicleDataPanel(QWidget):
 
         return plot_widget
 
-    def load_data(self, egomotion_df: pd.DataFrame, fps: float = 30.0):
+    def load_data(self, egomotion_df: pd.DataFrame):
         """Load and preprocess all egomotion data.
+
+        Note: Corrected egomotion data is time-aligned with image frames (10Hz),
+        so DataFrame row index directly corresponds to frame number.
 
         Args:
             egomotion_df: DataFrame with all egomotion data
-            fps: Frame rate for frame calculation
         """
         if egomotion_df is None or len(egomotion_df) == 0:
             self.clear_data()
@@ -143,20 +134,16 @@ class VehicleDataPanel(QWidget):
         self.total_frames = len(egomotion_df)
 
         # Precompute all values
+        # Speed: only x and y components (horizontal velocity), ignoring z (vertical)
         vx = egomotion_df['vx'].values
         vy = egomotion_df['vy'].values
-        vz = egomotion_df['vz'].values
-        self.all_speed_data = np.sqrt(vx**2 + vy**2 + vz**2)
+        self.all_speed_data = np.sqrt(vx**2 + vy**2)
 
-        ax = egomotion_df['ax'].values
-        ay = egomotion_df['ay'].values
-        az = egomotion_df['az'].values
-        self.all_acceleration_data = np.sqrt(ax**2 + ay**2 + az**2)
+        # Acceleration: only ax (longitudinal acceleration)
+        self.all_acceleration_data = egomotion_df['ax'].values
 
+        # Steering: curvature (unchanged)
         self.all_steering_data = egomotion_df['curvature'].values
-
-        forward_accel = ax
-        self.all_throttle_data = np.clip((forward_accel + 3) * 20, 0, 100)
 
         # Reset to frame 0
         self.current_frame_number = 0
@@ -192,7 +179,6 @@ class VehicleDataPanel(QWidget):
         speed_array = self.all_speed_data[start_frame:end_frame]
         accel_array = self.all_acceleration_data[start_frame:end_frame]
         steer_array = self.all_steering_data[start_frame:end_frame]
-        throt_array = self.all_throttle_data[start_frame:end_frame]
 
         # Update plots
         self.speed_plot.setXRange(x_range[0], x_range[1], padding=0)
@@ -204,15 +190,11 @@ class VehicleDataPanel(QWidget):
         self.steer_plot.setXRange(x_range[0], x_range[1], padding=0)
         self.steer_plot.curve.setData(x_data, steer_array)
 
-        self.throt_plot.setXRange(x_range[0], x_range[1], padding=0)
-        self.throt_plot.curve.setData(x_data, throt_array)
-
     def clear_data(self):
         """Clear all data displays."""
         self.all_speed_data = None
         self.all_acceleration_data = None
         self.all_steering_data = None
-        self.all_throttle_data = None
         self.current_frame_number = 0
         self.total_frames = 0
         self.current_data = None
@@ -221,4 +203,3 @@ class VehicleDataPanel(QWidget):
         self.speed_plot.curve.setData([], [])
         self.accel_plot.curve.setData([], [])
         self.steer_plot.curve.setData([], [])
-        self.throt_plot.curve.setData([], [])

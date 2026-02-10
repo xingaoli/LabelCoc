@@ -17,18 +17,14 @@ from matplotlib.collections import LineCollection
 from pathlib import Path
 import cv2
 
-from core.video_manager import VideoManager
 from utils.data_loaders import (
     load_egomotion,
     load_camera_intrinsics,
     load_camera_extrinsics,
-    find_video_file,
-    get_frame_timestamp
 )
 from utils.trajectory_projection import (
     project_future_trajectory,
     get_trajectory_colors,
-    get_interpolated_trajectory
 )
 from utils.camera.ftheta import FThetaCamera
 
@@ -38,43 +34,64 @@ def parse_args():
     parser = argparse.ArgumentParser(description='自车轨迹投影Demo')
     parser.add_argument('--clip_id', type=str, required=True, help='视频clip ID')
     parser.add_argument('--frame_number', type=int, default=100, help='起始帧号')
-    parser.add_argument('--future_duration', type=float, default=5.0, help='未来轨迹时长（秒）')
+    parser.add_argument('--future_duration', type=float, default=6.0, help='未来轨迹时长（秒）')
     parser.add_argument('--time_interval', type=float, default=0.1, help='轨迹点时间间隔（秒）')
     parser.add_argument('--camera', type=str, default='front_wide',
                        choices=['front_wide', 'front_narrow', 'left', 'right', 'rear_left', 'rear_right'],
                        help='相机名称')
     parser.add_argument('--output', type=str, default='trajectory_projection.png', help='输出图像文件名')
     parser.add_argument('--show', action='store_true', help='显示图像窗口')
+    parser.add_argument('--no_viz', action='store_true', help='不生成可视化（仅测试投影）')
 
     return parser.parse_args()
 
 
-def load_video_frame(video_path: str, frame_number: int) -> np.ndarray:
+def load_image_frame(clip_id: str, camera_name: str, frame_number: int) -> np.ndarray:
     """
-    从视频加载指定帧
+    从图像序列加载指定帧
 
     Args:
-        video_path: 视频文件路径
+        clip_id: 视频clip ID
+        camera_name: 相机名称
         frame_number: 帧号
 
     Returns:
         图像数组 (H, W, 3) BGR格式
     """
-    import cv2
+    import os
 
-    cap = cv2.VideoCapture(video_path)
-    if not cap.isOpened():
-        raise ValueError(f"无法打开视频: {video_path}")
+    # 相机名称映射
+    camera_mapping = {
+        'front_wide': 'camera_front_wide_120fov',
+        'front_narrow': 'camera_front_tele_30fov',
+        'left': 'camera_cross_left_120fov',
+        'right': 'camera_cross_right_120fov',
+        'rear_left': 'camera_rear_left_70fov',
+        'rear_right': 'camera_rear_right_70fov',
+    }
 
-    # 跳转到指定帧
-    cap.set(cv2.CAP_PROP_POS_FRAMES, frame_number)
+    actual_camera_name = camera_mapping.get(camera_name, camera_name)
 
-    # 读取帧
-    ret, frame = cap.read()
-    cap.release()
+    # 构建图像路径
+    data_root = os.getenv('DATA_ROOT', '/home/xingao/data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar')
+    samples_dir = Path(data_root) / 'samples' / actual_camera_name
 
-    if not ret:
-        raise ValueError(f"无法读取帧 {frame_number}")
+    # 查找包含该clip的chunk目录
+    chunk_dirs = list(samples_dir.glob(f"{actual_camera_name}.chunk_*/{clip_id}/images"))
+
+    if not chunk_dirs:
+        raise FileNotFoundError(f"找不到图像目录: {clip_id}, {camera_name}")
+
+    images_dir = chunk_dirs[0]
+    frame_filename = f"frame_{frame_number:06d}.jpg"
+    frame_path = images_dir / frame_filename
+
+    if not frame_path.exists():
+        raise FileNotFoundError(f"找不到帧图像: {frame_path}")
+
+    frame = cv2.imread(str(frame_path))
+    if frame is None:
+        raise ValueError(f"无法读取帧: {frame_path}")
 
     return frame
 
@@ -83,7 +100,7 @@ def visualize_trajectory(
     image: np.ndarray,
     pixel_coords: np.ndarray,
     valid_mask: np.ndarray,
-    future_duration: float = 5.0,
+    future_duration: float = 6.0,
     output_file: str = 'trajectory_projection.png',
     show_window: bool = False
 ):
@@ -190,51 +207,28 @@ def main():
 
     try:
         # 1. 加载数据
-        print("\n[1/6] 加载egomotion数据...")
+        print("\n[1/5] 加载egomotion数据...")
         egomotion_df = load_egomotion(args.clip_id)
 
-        # 转换为numpy数组
-        egomotion_data = egomotion_df[[
-            'timestamp', 'x', 'y', 'z', 'qx', 'qy', 'qz', 'qw'
-        ]].values
+        # 使用DataFrame，不需要转换为numpy数组
+        print(f"  加载了 {len(egomotion_df)} 条egomotion记录")
+        print(f"  时间戳范围: {egomotion_df['timestamp'].iloc[0]/1e6:.2f}s - {egomotion_df['timestamp'].iloc[-1]/1e6:.2f}s")
 
-        print(f"  加载了 {len(egomotion_data)} 条egomotion记录")
-        print(f"  时间戳范围: {egomotion_data[0, 0]/1e6:.2f}s - {egomotion_data[-1, 0]/1e6:.2f}s")
-
-        print("\n[2/6] 加载相机内参...")
+        print("\n[2/5] 加载相机内参...")
         camera_intrinsics = load_camera_intrinsics(args.clip_id, args.camera)
         ftheta_camera = FThetaCamera.from_numpy(camera_intrinsics)
         print(f"  相机尺寸: {ftheta_camera.width} x {ftheta_camera.height}")
         print(f"  光学中心: ({ftheta_camera.center[0]:.1f}, {ftheta_camera.center[1]:.1f})")
 
-        print("\n[3/6] 加载相机外参...")
+        print("\n[3/5] 加载相机外参...")
         camera_extrinsics = load_camera_extrinsics(args.clip_id, args.camera)
         print(f"  cam2ego: x={camera_extrinsics['x']:.3f}, y={camera_extrinsics['y']:.3f}, z={camera_extrinsics['z']:.3f}")
 
-        print("\n[4/6] 加载视频帧...")
-        video_path = find_video_file(args.clip_id, args.camera)
-        if video_path is None:
-            raise FileNotFoundError(f"找不到视频文件: {args.clip_id}, {args.camera}")
-
-        frame = load_video_frame(str(video_path), args.frame_number)
-
-        # 获取FPS
-        import cv2
-        cap = cv2.VideoCapture(str(video_path))
-        fps = cap.get(cv2.CAP_PROP_FPS)
-        cap.release()
-
-        print(f"  视频FPS: {fps:.2f}")
-        print(f"  图像尺寸: {frame.shape[1]} x {frame.shape[0]}")
-
-        # 计算t0时刻时间戳
-        t0_timestamp = get_frame_timestamp(args.frame_number, fps)
-        print(f"  t0时刻: {t0_timestamp / 1e6:.3f} 秒")
-
-        print("\n[5/6] 执行轨迹投影...")
+        print("\n[4/5] 执行轨迹投影...")
+        # 使用帧号直接进行投影（不再需要计算时间戳）
         pixel_coords, valid_mask, future_timestamps = project_future_trajectory(
-            egomotion_data=egomotion_data,
-            t0_timestamp=t0_timestamp,
+            egomotion_data=egomotion_df,
+            t0_frame_number=args.frame_number,
             future_duration=args.future_duration,
             time_interval=args.time_interval,
             camera_intrinsics=camera_intrinsics,
@@ -245,15 +239,20 @@ def main():
         # 打印轨迹信息
         print_trajectory_info(pixel_coords, valid_mask, future_timestamps, args.future_duration)
 
-        print("\n[6/6] 生成可视化...")
-        visualize_trajectory(
-            image=frame,
-            pixel_coords=pixel_coords,
-            valid_mask=valid_mask,
-            future_duration=args.future_duration,
-            output_file=args.output,
-            show_window=args.show
-        )
+        if not args.no_viz:
+            print("\n[5/5] 生成可视化...")
+            # 加载图像帧
+            frame = load_image_frame(args.clip_id, args.camera, args.frame_number)
+            print(f"  图像尺寸: {frame.shape[1]} x {frame.shape[0]}")
+
+            visualize_trajectory(
+                image=frame,
+                pixel_coords=pixel_coords,
+                valid_mask=valid_mask,
+                future_duration=args.future_duration,
+                output_file=args.output,
+                show_window=args.show
+            )
 
         print("\n=== 完成 ===")
 

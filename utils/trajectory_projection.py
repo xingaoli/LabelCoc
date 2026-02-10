@@ -3,49 +3,17 @@
 
 坐标系转换流程:
 世界坐标系 -> t0时刻自车坐标系 -> 相机坐标系 -> 像素坐标系
+
+Note: Corrected egomotion data is time-aligned with camera frames (10Hz).
+Direct frame indexing is used instead of interpolation.
 """
 
 import numpy as np
 import scipy.spatial.transform as spt
-from typing import Tuple, List
-import torch
+from typing import Tuple
 import pandas as pd
 
 from utils.camera.ftheta import FThetaCamera
-from utils.camera.base import CameraBase
-from utils.interpolation import interpolate_rigid_transform
-
-
-def get_interpolated_trajectory(
-    egomotion_data,
-    query_timestamps: np.ndarray
-) -> tuple:
-    """
-    使用插值获取任意时刻的轨迹位姿
-
-    Args:
-        egomotion_data: egomotion数据（DataFrame或numpy数组）
-                       DataFrame列: [timestamp, x, y, z, qx, qy, qz, qw]
-                       或numpy数组shape (N, 8)
-        query_timestamps: 查询时间戳数组，shape (M,) 微秒
-
-    Returns:
-        tuple: (rotations, positions)
-               - rotations: scipy.spatial.transform.Rotation对象
-               - positions: ndarray (M, 3)
-    """
-    # 处理pandas DataFrame或numpy数组
-    if isinstance(egomotion_data, pd.DataFrame):
-        timestamps = egomotion_data['timestamp'].values.astype(np.int64)
-        positions = egomotion_data[['x', 'y', 'z']].values.astype(np.float64)
-        quaternions = egomotion_data[['qx', 'qy', 'qz', 'qw']].values.astype(np.float64)
-    else:
-        # numpy数组
-        timestamps = egomotion_data[:, 0].astype(np.int64)
-        positions = egomotion_data[:, 1:4].astype(np.float64)
-        quaternions = egomotion_data[:, 4:8].astype(np.float64)
-
-    return interpolate_rigid_transform(timestamps, positions, quaternions, query_timestamps)
 
 
 def transform_to_ego_t0_frame(
@@ -54,8 +22,6 @@ def transform_to_ego_t0_frame(
 ) -> np.ndarray:
     """
     将世界坐标系下的轨迹转换到t0时刻的自车坐标系
-
-    参考官方代码 offload_test.py 的实现
 
     Args:
         trajectory_world: 世界坐标系下的轨迹 (rotations, positions) tuple
@@ -180,9 +146,9 @@ def project_to_pixel_ftheta(
 
 
 def project_future_trajectory(
-    egomotion_data: np.ndarray,
-    t0_timestamp: int,
-    future_duration: float = 5.0,
+    egomotion_data: np.ndarray | pd.DataFrame,
+    t0_frame_number: int,
+    future_duration: float = 6.0,
     time_interval: float = 0.1,
     camera_intrinsics: np.ndarray = None,
     camera_extrinsics: dict = None,
@@ -192,10 +158,12 @@ def project_future_trajectory(
     完整的轨迹投影流程：世界坐标 -> ego-t0 -> 相机 -> 像素
 
     Args:
-        egomotion_data: egomotion数据 (N, 8) [timestamp, x, y, z, qx, qy, qz, qw]
-        t0_timestamp: t0时刻的时间戳（微秒）
+        egomotion_data: egomotion数据
+            - DataFrame: columns [timestamp, x, y, z, qx, qy, qz, qw]
+            - ndarray: shape (N, 8) [timestamp, x, y, z, qx, qy, qz, qw]
+        t0_frame_number: t0时刻的帧号 (0-indexed)
         future_duration: 未来轨迹时长（秒）
-        time_interval: 轨迹点时间间隔（秒）
+        time_interval: 轨迹点时间间隔（秒），应与数据采样率匹配 (0.1s = 10Hz)
         camera_intrinsics: 相机内参数组（可选，如果已提供ftheta_camera则不需要）
         camera_extrinsics: 相机外参字典（必须）
         ftheta_camera: 已初始化的FTheta相机实例（可选）
@@ -205,35 +173,74 @@ def project_future_trajectory(
         valid_mask: 有效点掩码 (M,)
         future_timestamps: 未来时间戳 (M,)
     """
-    # 1. 计算未来轨迹时间戳
-    future_offsets_sec = np.arange(time_interval, future_duration + time_interval, time_interval)
-    future_timestamps = t0_timestamp + (future_offsets_sec * 1_000_000).astype(np.int64)
+    # Convert DataFrame to numpy if needed
+    if isinstance(egomotion_data, pd.DataFrame):
+        egomotion_array = egomotion_data[['timestamp', 'x', 'y', 'z', 'qx', 'qy', 'qz', 'qw']].values
+    else:
+        egomotion_array = egomotion_data
 
-    # 2. 插值获取未来轨迹位姿（世界坐标系）
-    future_poses_world = get_interpolated_trajectory(egomotion_data, future_timestamps)
+    # Calculate number of future frames
+    # At 10Hz with 0.1s interval, we get 1 point per interval
+    num_future_points = int(future_duration / time_interval)
 
-    # 3. 获取t0时刻的位姿
-    t0_pose_result = get_interpolated_trajectory(egomotion_data, np.array([t0_timestamp]))
-    # 提取单个元素的旋转和平移
-    t0_rotation = t0_pose_result[0]
-    t0_translation = t0_pose_result[1].reshape(-1)  # 确保是1D数组
-    t0_pose = (t0_rotation, t0_translation)
+    # Calculate future frame indices (t0_frame + 1, t0_frame + 2, ...)
+    future_frame_indices = np.arange(
+        t0_frame_number + 1,
+        t0_frame_number + num_future_points + 1
+    )
 
-    # 4. 转换到t0时刻ego坐标系
-    future_positions_ego_t0 = transform_to_ego_t0_frame(future_poses_world, t0_pose)
+    # Filter indices that are within data bounds
+    max_frame = len(egomotion_array) - 1
+    valid_indices = future_frame_indices[future_frame_indices <= max_frame]
+    valid_indices = valid_indices[valid_indices >= 0]
 
-    # 5. 转换到相机坐标系
+    if len(valid_indices) == 0:
+        # No valid future frames
+        return (
+            np.zeros((0, 2), dtype=np.float64),
+            np.zeros(0, dtype=bool),
+            np.zeros(0, dtype=np.int64)
+        )
+
+    # Extract future poses by direct indexing (no interpolation needed)
+    future_poses = egomotion_array[valid_indices]
+    future_timestamps = future_poses[:, 0].astype(np.int64)
+    future_positions = future_poses[:, 1:4].astype(np.float64)
+    future_quats = future_poses[:, 4:8].astype(np.float64)
+    future_rotations = spt.Rotation.from_quat(future_quats)
+
+    # Extract t0 pose by direct indexing
+    if t0_frame_number < 0 or t0_frame_number >= len(egomotion_array):
+        return (
+            np.zeros((0, 2), dtype=np.float64),
+            np.zeros(0, dtype=bool),
+            np.zeros(0, dtype=np.int64)
+        )
+
+    t0_pose_data = egomotion_array[t0_frame_number]
+    t0_timestamp = t0_pose_data[0]
+    t0_position = t0_pose_data[1:4].astype(np.float64)
+    t0_quat = t0_pose_data[4:8].astype(np.float64)
+    t0_rotation = spt.Rotation.from_quat(t0_quat)
+    t0_pose = (t0_rotation, t0_position)
+
+    # Transform to ego-t0 coordinate system
+    future_positions_ego_t0 = transform_to_ego_t0_frame(
+        (future_rotations, future_positions), t0_pose
+    )
+
+    # Transform to camera coordinate system
     if camera_extrinsics is not None:
         cam2ego = build_rigid_transform_from_extrinsics(camera_extrinsics)
     else:
-        raise ValueError("必须提供camera_extrinsics")
+        raise ValueError("camera_extrinsics is required")
 
     future_positions_camera = transform_to_camera_frame(future_positions_ego_t0, cam2ego)
 
-    # 6. 投影到像素坐标
+    # Project to pixel coordinates
     if ftheta_camera is None:
         if camera_intrinsics is None:
-            raise ValueError("必须提供camera_intrinsics或ftheta_camera")
+            raise ValueError("Either camera_intrinsics or ftheta_camera is required")
         ftheta_camera = FThetaCamera.from_numpy(camera_intrinsics)
 
     pixel_coords, valid_mask = project_to_pixel_ftheta(future_positions_camera, ftheta_camera)

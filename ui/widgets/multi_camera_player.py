@@ -56,16 +56,15 @@ class MultiCameraPlayer(QWidget):
         """Initialize multi-camera player."""
         super().__init__(parent)
 
-        self.video_managers = {}  # camera_name -> VideoManager
+        self.video_managers = {}  # camera_name -> ImageSequenceManager
         self.current_video_uuid = None
         self.current_clip_id = None  # Store clip_id for trajectory loading
         self.current_frame_number = 0
-        self.fps = 30.0
+        self.fps = 10.0  # 10Hz extracted frames
         self.total_frames = 0
 
         # Playback control
         self.is_playing = False
-        self.skip_frames = 5  # Skip frames for playback (default 5 frames)
         self.playback_timer = QTimer()
         self.playback_timer.timeout.connect(self._on_playback_tick)
 
@@ -89,14 +88,6 @@ class MultiCameraPlayer(QWidget):
         self.layout_combo.addItems(self.CAMERA_LAYOUTS.keys())
         self.layout_combo.currentTextChanged.connect(self._on_layout_changed)
         control_layout.addWidget(self.layout_combo)
-
-        # Jump selector (skip frames during playback)
-        control_layout.addWidget(QLabel("  Jump:"))
-        self.jump_combo = QComboBox()
-        self.jump_combo.addItems(["5 frames", "10 frames"])
-        self.jump_combo.setCurrentText("5 frames")
-        self.jump_combo.currentTextChanged.connect(self._on_jump_changed)
-        control_layout.addWidget(self.jump_combo)
 
         # Trajectory display toggle
         control_layout.addWidget(QLabel("  Trajectory:"))
@@ -210,15 +201,6 @@ class MultiCameraPlayer(QWidget):
         if self.current_video_uuid:
             self.load_videos(self.current_video_uuid)
 
-    def _on_jump_changed(self, jump_text: str):
-        """Handle jump setting change.
-
-        Args:
-            jump_text: Jump text (e.g., "5 frames", "10 frames")
-        """
-        # Parse jump value
-        self.skip_frames = int(jump_text.split()[0])
-
     def _on_trajectory_toggled(self, state: int):
         """Handle trajectory checkbox toggle.
 
@@ -284,14 +266,12 @@ class MultiCameraPlayer(QWidget):
         try:
             from utils.trajectory_projection import project_future_trajectory
 
-            # Calculate t0 timestamp (microseconds)
-            t0_timestamp = int(frame_number / self.fps * 1_000_000)
-
-            # Compute trajectory projection
+            # Compute trajectory projection using frame number directly
+            # (egomotion data is time-aligned with camera frames at 10Hz)
             pixel_coords, valid_mask, _ = project_future_trajectory(
                 egomotion_data=self.egomotion_data,
-                t0_timestamp=t0_timestamp,
-                future_duration=5.0,
+                t0_frame_number=frame_number,
+                future_duration=6.0,
                 time_interval=0.1,
                 camera_intrinsics=self.camera_intrinsics[camera_name],
                 camera_extrinsics=self.camera_extrinsics[camera_name],
@@ -315,7 +295,7 @@ class MultiCameraPlayer(QWidget):
         """Set video managers for all cameras.
 
         Args:
-            video_managers: dict of camera_name -> VideoManager
+            video_managers: dict of camera_name -> ImageSequenceManager
         """
         self.video_managers = video_managers
 
@@ -333,7 +313,7 @@ class MultiCameraPlayer(QWidget):
         self.current_clip_id = clip_id
         self.current_frame_number = 0
         # Reset timing info - will be set from first loaded video
-        self.fps = 30.0
+        self.fps = 10.0  # 10Hz extracted frames
         self.total_frames = 0
 
         # Load trajectory data if clip_id is provided
@@ -393,7 +373,6 @@ class MultiCameraPlayer(QWidget):
 
                             # Use first successful video for timing info
                             if self.total_frames == 0:
-                                self.fps = vm.fps
                                 self.total_frames = vm.total_frames
                     else:
                         display.setText("Not available")
@@ -426,7 +405,6 @@ class MultiCameraPlayer(QWidget):
 
                                 # Use first successful video for timing info
                                 if self.total_frames == 0:
-                                    self.fps = vm.fps
                                     self.total_frames = vm.total_frames
                         else:
                             display.setText("Not available")
@@ -498,9 +476,8 @@ class MultiCameraPlayer(QWidget):
         self.play_pause_btn.setText("⏸ Pause")
         self.play_pause_btn.setToolTip("Pause")
 
-        # Calculate interval based on FPS and skip frames
-        # Playing at 30fps but skipping 5 frames means showing 6fps
-        interval = int(1000 / (self.fps / self.skip_frames)) if self.fps > 0 else 33
+        # Calculate interval based on FPS (10Hz = 100ms per frame)
+        interval = int(1000 / self.fps) if self.fps > 0 else 100
         self.playback_timer.start(interval)
 
         # Disable manual buttons during playback
@@ -521,8 +498,8 @@ class MultiCameraPlayer(QWidget):
     def _on_playback_tick(self):
         """Handle playback timer tick."""
         if self.current_frame_number < self.total_frames - 1:
-            # Skip frames for performance
-            next_frame = self.current_frame_number + self.skip_frames
+            # Advance one frame at 10Hz
+            next_frame = self.current_frame_number + 1
             self.go_to_frame(next_frame)
         else:
             # Reached end, stop playback

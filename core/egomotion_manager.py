@@ -10,7 +10,11 @@ import numpy as np
 
 
 class EgomotionManager:
-    """Manages egomotion (vehicle telemetry) data loading and lookup."""
+    """Manages egomotion (vehicle telemetry) data loading and lookup.
+
+    The corrected egomotion data is time-aligned with camera frames at 10Hz.
+    No interpolation is needed - direct frame indexing can be used.
+    """
 
     def __init__(self, dataset_path: str):
         """Initialize egomotion manager.
@@ -19,7 +23,7 @@ class EgomotionManager:
             dataset_path: Path to dataset root directory
         """
         self.dataset_path = Path(dataset_path)
-        self.egomotion_dir = self.dataset_path / "labels" / "egomotion"
+        self.egomotion_dir = self.dataset_path / "labels" / "egomotion_corrected"
         self.current_data = None
         self.current_uuid = None
 
@@ -34,6 +38,7 @@ class EgomotionManager:
         """
         # Find the chunk file that contains this UUID
         if not self.egomotion_dir.exists():
+            print(f"Egomotion directory not found: {self.egomotion_dir}")
             return False
 
         # Search through all zip files
@@ -54,12 +59,14 @@ class EgomotionManager:
 
         return False
 
-    def get_data_at_frame(self, frame_number: int, fps: float = 30.0) -> Optional[dict]:
+    def get_data_at_frame(self, frame_number: int) -> Optional[dict]:
         """Get egomotion data for a specific frame.
 
+        Since corrected egomotion is time-aligned with camera frames (10Hz),
+        we can directly index into the data.
+
         Args:
-            frame_number: Frame number
-            fps: Frame rate (for timestamp calculation)
+            frame_number: Frame number (0-indexed)
 
         Returns:
             Dictionary with egomotion data, or None if not available
@@ -67,18 +74,11 @@ class EgomotionManager:
         if self.current_data is None:
             return None
 
-        # Calculate timestamp in microseconds
-        # Note: egomotion timestamps seem to be in microseconds
-        timestamp_us = int((frame_number / fps) * 1_000_000)
-
-        # Find closest row
-        # The egomotion data might not align exactly, so find nearest
-        if len(self.current_data) == 0:
+        # Direct index access since data is time-aligned
+        if frame_number < 0 or frame_number >= len(self.current_data):
             return None
 
-        # Find index of closest timestamp
-        idx = (self.current_data['timestamp'] - timestamp_us).abs().idxmin()
-        row = self.current_data.iloc[idx]
+        row = self.current_data.iloc[frame_number]
 
         return {
             'timestamp': row['timestamp'],
@@ -89,46 +89,13 @@ class EgomotionManager:
             'x': row['x'],
             'y': row['y'],
             'z': row['z'],
-            'vx': row['vx'],
-            'vy': row['vy'],
-            'vz': row['vz'],
-            'ax': row['ax'],
-            'ay': row['ay'],
-            'az': row['az'],
-            'curvature': row['curvature'],
-        }
-
-    def get_data_at_timestamp(self, timestamp_us: int) -> Optional[dict]:
-        """Get egomotion data at a specific timestamp.
-
-        Args:
-            timestamp_us: Timestamp in microseconds
-
-        Returns:
-            Dictionary with egomotion data, or None
-        """
-        if self.current_data is None:
-            return None
-
-        idx = (self.current_data['timestamp'] - timestamp_us).abs().idxmin()
-        row = self.current_data.iloc[idx]
-
-        return {
-            'timestamp': row['timestamp'],
-            'qx': row['qx'],
-            'qy': row['qy'],
-            'qz': row['qz'],
-            'qw': row['qw'],
-            'x': row['x'],
-            'y': row['y'],
-            'z': row['z'],
-            'vx': row['vx'],
-            'vy': row['vy'],
-            'vz': row['vz'],
-            'ax': row['ax'],
-            'ay': row['ay'],
-            'az': row['az'],
-            'curvature': row['curvature'],
+            'vx': row.get('vx', 0.0),
+            'vy': row.get('vy', 0.0),
+            'vz': row.get('vz', 0.0),
+            'ax': row.get('ax', 0.0),
+            'ay': row.get('ay', 0.0),
+            'az': row.get('az', 0.0),
+            'curvature': row.get('curvature', 0.0),
         }
 
     def is_loaded(self) -> bool:

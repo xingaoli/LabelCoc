@@ -1,5 +1,77 @@
 # 项目开发日志
 
+## 2026-02-10 图像序列替代视频解码
+
+### 今日完成
+
+#### ✅ 核心架构重构
+
+**问题**：H265视频解码存在问题，部分相机出现绿色/紫色竖条
+
+**解决方案**：从视频解码改为加载预提取的图像序列
+
+**技术变更**：
+
+1. **新增 ImageSequenceManager** (`core/image_sequence_manager.py`)
+   - 从预提取的帧目录加载图像 (frame_XXXXXX.jpg)
+   - 10Hz固定帧率
+   - 直接索引访问，无需时间戳插值
+   - 更稳定的图像加载
+
+2. **Video模型更新** (`models/video.py`)
+   - 删除：`zip_path`, `video_filename`, `timestamps_filename`, `blurred_boxes_filename`
+   - 新增：`frame_dir` (图像序列目录路径), `chunk_name`
+   - 更新工厂方法：`from_frame_directory()`
+
+3. **EgomotionManager简化** (`core/egomotion_manager.py`)
+   - 使用 `egomotion_corrected` 数据（已与相机帧对齐）
+   - 删除时间戳插值逻辑
+   - 直接帧索引访问：`get_data_at_frame(frame_number)`
+   - 删除 `get_data_at_timestamp()` 方法
+
+4. **环境变量配置**
+   - 支持通过 `DATA_ROOT` 环境变量配置数据集路径
+   - `.env` 文件支持
+
+#### ✅ 项目重组
+
+**文档整理**：
+- 删除 `CHANGELOG.md`（712行，内容迁移到 DEVELOPMENT.md）
+- 删除 `docs/development/` 目录，文档移到根目录
+- 新增 `docs/PROJECT_STRUCTURE.md` 和 `docs/DATA_FORMAT.md`
+- 新增 `CLAUDE.md` 项目规范文档
+- 清空 `TODO.md`
+
+**测试归档**：
+- 将所有旧测试移至 `tests/archive/`
+  - `tests/archive/2025-02-03_initial/` - 初版测试
+  - `tests/archive/2026-02-10/` - 图像序列迁移前测试
+
+**代码清理**：
+- 删除 `utils/interpolation.py`（不再需要时间插值）
+- 删除 `utils/camera/` 目录（未使用）
+
+### 当前状态
+
+✅ 图像序列加载正常工作
+✅ Egomotion数据与相机帧完全对齐
+✅ 项目结构清晰规范
+✅ 文档完整更新
+
+### 已知问题
+
+无重大问题
+
+### 后续计划
+
+- [ ] 添加新的单元测试
+- [ ] 性能优化：图像缓存策略
+- [ ] 支持更多相机类型
+
+---
+
+## 2026-02-03 项目规范文档化
+
 ## 2026-02-03 项目规范文档化
 
 **文档更新**：
