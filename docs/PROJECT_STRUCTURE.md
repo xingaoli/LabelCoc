@@ -13,37 +13,49 @@ LabelCoc/
 │       ├── __init__.py
 │       ├── multi_camera_player.py   # 多相机播放器组件
 │       ├── drawing_label.py         # 轨迹叠加绘制组件
-│       ├── annotation_panel.py      # 标注编辑面板
+│       ├── annotation_panel.py      # 标注编辑面板（CoC + Meta-Action）
 │       ├── video_list.py            # 视频列表/文件浏览器
 │       └── vehicle_data_panel.py    # 车辆数据折线图
 │
 ├── core/                            # 核心业务逻辑层
 │   ├── __init__.py
 │   ├── image_sequence_manager.py    # 图像序列加载管理
-│   ├── annotation_manager.py        # 标注CRUD操作
+│   ├── annotation_manager.py        # CoC标注CRUD操作
+│   ├── meta_action_manager.py       # Meta-Action标注CRUD操作
 │   ├── dataset_scanner.py           # 数据集扫描器
 │   └── egomotion_manager.py         # 车辆数据管理
 │
 ├── models/                          # 数据模型层
 │   ├── __init__.py
-│   ├── annotation.py                # 标注数据模型
+│   ├── annotation.py                # 标注数据模型（CoC + Meta-Action）
 │   └── video.py                     # 视频元数据模型
 │
 ├── utils/                           # 工具函数
 │   ├── __init__.py
 │   ├── trajectory_projection.py     # 轨迹投影计算
+│   ├── meta_action_detector.py      # Meta-Action检测逻辑
+│   ├── camera/                      # 相机模型
+│   │   ├── __init__.py
+│   │   ├── base.py                  # 相机基类
+│   │   └── ftheta.py                # FTheta鱼眼相机模型
 │   └── data_loaders.py              # 数据加载工具
 │
-├── data/                            # 数据目录（不提交到git）
+├── {DATA_ROOT}/                     # 数据集目录（不提交到git）
 │   └── PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar/
 │       ├── camera/                  # 相机数据（zip文件）
-│       ├── labels/                  # 标注数据
+│       ├── calibration/             # 相机标定数据
+│       │   ├── camera_intrinsics/   # 内参
+│       │   └── sensor_extrinsics/   # 外参
+│       ├── labels/                  # 原始标注
 │       │   ├── egomotion_corrected/ # 校正后的egomotion数据
-│       │   └── coc/                 # 原始标注
+│       │   ├── coc/                 # CoC格式标注
+│       │   └── meta_actions/        # Meta-Action标注
 │       └── frames/                  # 预提取的图像序列
 │
-├── labels/                          # 标注输出（不提交到git）
-│   └── coc/                         # COC格式标注输出
+├── {DATA_ROOT}/labels/              # 标注输出（数据集目录，不提交）
+│   ├── coc/                         # CoC格式标注输出
+│   ├── meta_actions/                # Meta-Action原始标注（只读）
+│   └── meta_actions_edit/           # Meta-Action编辑层（用户修改）
 │
 ├── tests/                           # 测试代码
 │   └── archive/                     # 归档的旧测试
@@ -59,7 +71,7 @@ LabelCoc/
 │   └── demo_trajectory_projection.py
 │
 ├── README.md                        # 项目概述
-├── DEVELOPMENT.md                   # 开发规范和进度
+├── DEVELOPMENT.md                   # 开发日志
 ├── CLAUDE.md                        # 项目规范文档
 ├── TODO.md                          # 待办事项
 ├── pyproject.toml                   # 项目配置
@@ -82,6 +94,7 @@ LabelCoc/
 - 菜单栏、工具栏
 - 子窗口协调
 - 信号连接
+- Meta-Action模式集成
 
 #### ui/widgets/
 
@@ -98,9 +111,14 @@ LabelCoc/
 - 坐标转换（原始图像 → 屏幕坐标）
 
 **annotation_panel.py**
-- 标注输入、列表显示
-- 编辑删除
-- 双击跳转
+- 双模式标注面板（CoC / Meta-Action）
+- CoC模式：文本输入、列表显示、编辑删除
+- Meta-Action模式：
+  - 实时显示纵向/横向动作检测
+  - 关键帧添加/删除
+  - 所有关键帧列表
+  - 双击跳转
+- 模式切换下拉框
 
 **video_list.py**
 - 文件浏览器、视频选择
@@ -122,9 +140,17 @@ LabelCoc/
 - 帧号与时间戳转换
 
 #### annotation_manager.py
-- 标注CRUD操作
+- CoC标注CRUD操作
 - 标注文件读写（JSON格式）
 - 标注验证
+- 使用环境变量配置路径（LABELS_DIR）
+
+#### meta_action_manager.py
+- Meta-Action标注CRUD操作
+- 分层读取：优先从meta_actions_edit/读取，否则从meta_actions/读取
+- 关键帧添加/删除
+- 保存到编辑层（不修改原始文件）
+- 按chunk组织文件
 
 #### dataset_scanner.py
 - 扫描帧目录
@@ -134,13 +160,14 @@ LabelCoc/
 #### egomotion_manager.py
 - 加载校正后的egomotion数据（egomotion_corrected）
 - 按帧直接索引访问（已与相机帧对齐，无需插值）
-- 返回车辆状态数据
+- 返回车辆状态数据（速度、加速度、曲率等）
 
 ### models/ - 数据模型层
 **职责**: 数据结构定义
 
 #### annotation.py
 ```python
+# CoC 标注
 @dataclass
 class Annotation:
     frame_number: int
@@ -156,6 +183,27 @@ class AnnotationFile:
     created_at: datetime
     updated_at: datetime
     annotator: str
+
+# Meta-Action 标注
+@dataclass
+class MetaActionKeyframe:
+    frame_index: int
+    timestamp_us: int
+    timestamp_sec: float
+    long_action: str      # 纵向动作
+    lat_action: str       # 横向动作
+    speed: float
+    acceleration: float
+    curvature: float
+
+@dataclass
+class MetaActionFile:
+    video_uuid: str
+    num_frames: int
+    num_keyframes: int
+    keyframes: List[MetaActionKeyframe]
+    action_statistics: dict
+    keyframe_indices: dict
 ```
 
 #### video.py
@@ -180,10 +228,24 @@ class Video:
 - 时间插值获取未来轨迹位姿
 - FTheta鱼眼相机模型投影
 
+#### meta_action_detector.py
+- 实时Meta-Action检测
+- 纵向动作分类（加速度、速度判断）
+- 横向动作分类（曲率判断）
+- 单帧检测函数
+
+#### camera/
+**base.py**
+- 相机抽象基类
+
+**ftheta.py**
+- FTheta鱼眼相机模型实现
+- 世界坐标到像素坐标转换
+
 #### data_loaders.py
 - 加载egomotion数据
 - 加载相机标定数据
-- 环境变量支持（DATA_ROOT）
+- 环境变量支持（DATA_ROOT, LABELS_DIR）
 
 ## 依赖关系
 
@@ -196,10 +258,15 @@ main.py
         │
         ├─> ui/widgets/drawing_label.py
         │     └─> utils/trajectory_projection.py
+        │           └─> utils/camera/
         │
         ├─> ui/widgets/annotation_panel.py
-        │     └─> core/annotation_manager.py
-        │           └─> models/annotation.py
+        │     ├─> core/annotation_manager.py
+        │     │     └─> models/annotation.py
+        │     │
+        │     └─> core/meta_action_manager.py
+        │           ├─> models/annotation.py
+        │           └─> utils/meta_action_detector.py
         │
         ├─> ui/widgets/vehicle_data_panel.py
         │     └─> core/egomotion_manager.py
@@ -230,26 +297,42 @@ main.py
 
 ## 数据流
 
+### Meta-Action标注流程
 ```
 用户操作 (UI)
     ↓
-UI Widget (信号)
+切换到 Meta-Action 模式
     ↓
-Core Manager (槽函数)
+帧变化 → EgomotionManager.get_data_at_frame()
     ↓
-Model (数据)
+MetaActionDetector.detect_meta_actions()
     ↓
-文件系统
+显示检测到的动作 (long_action, lat_action)
     ↓
-返回结果 (信号)
+用户点击 "Add as Keyframe"
     ↓
-UI更新
+MetaActionManager.add_keyframe()
+    ↓
+保存到 meta_actions_edit/{chunk}/{uuid}.json
+```
+
+### 分层读取逻辑
+```
+MetaActionManager.load(video_uuid)
+    ↓
+检查 meta_actions_edit/ 是否存在
+    ├─ 存在 → 加载编辑层数据
+    └─ 不存在 → 加载 meta_actions/ 原始数据
+    ↓
+返回 MetaActionFile
 ```
 
 ## 关键设计决策
 
 1. **图像序列而非视频解码**：避免H265解码问题，提供更稳定的图像加载
 2. **校正后的egomotion数据**：已与相机帧对齐，无需时间戳插值
-3. **环境变量配置**：灵活的数据集路径配置
-4. **JSON标注格式**：通用、工具支持好
-5. **轨迹投影**：基于FTheta相机模型的未来轨迹可视化
+3. **环境变量配置**：灵活的数据集路径配置（DATA_ROOT, LABELS_DIR）
+4. **Meta-Action分层存储**：原始层（只读）+ 编辑层（用户修改），保护原始数据
+5. **实时动作检测**：每帧实时计算纵向/横向动作，用户只需确认关键帧
+6. **轨迹投影**：基于FTheta相机模型的未来轨迹可视化
+7. **Chunk文件组织**：按chunk分组组织文件，便于大规模数据管理

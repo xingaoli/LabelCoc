@@ -29,7 +29,8 @@ class Video:
     @property
     def annotation_path(self) -> Path:
         """Get the full path to the annotation file."""
-        return Path("labels/coc") / self.annotation_filename
+        from utils.data_loaders import LABELS_DIR
+        return LABELS_DIR / "coc" / self.annotation_filename
 
     @classmethod
     def from_frame_directory(cls, frame_dir: str, camera_name: str, chunk_name: str, uuid: str) -> "Video":

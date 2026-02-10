@@ -20,9 +20,10 @@ from core.annotation_manager import AnnotationManager
 from core.dataset_scanner import DatasetScanner
 from core.egomotion_manager import EgomotionManager
 from core.image_sequence_manager import ImageSequenceManager
-from models.annotation import Annotation
+from core.meta_action_manager import MetaActionManager
+from models.annotation import Annotation, MetaActionKeyframe
 from models.video import Video
-from ui.widgets.annotation_panel import AnnotationPanel
+from ui.widgets.annotation_panel import AnnotationPanel, AnnotationType
 from ui.widgets.multi_camera_player import MultiCameraPlayer
 from ui.widgets.vehicle_data_panel import VehicleDataPanel
 from ui.widgets.video_list import VideoList
@@ -38,6 +39,7 @@ class MainWindow(QMainWindow):
         # Managers
         self.video_managers = {}  # camera_name -> ImageSequenceManager
         self.annotation_manager = AnnotationManager()
+        self.meta_action_manager = MetaActionManager()
         self.egomotion_manager = None
         self.dataset_scanner = None
 
@@ -45,6 +47,7 @@ class MainWindow(QMainWindow):
         self.current_video: Video = None
         self.current_video_uuid: str = None
         self.all_videos_by_camera = {}  # Store all videos grouped by camera for current UUID
+        self.current_annotation_type = AnnotationType.META_ACTION  # Current annotation type (default: meta-action)
 
         self._init_ui()
         self._create_menus()
@@ -88,11 +91,13 @@ class MainWindow(QMainWindow):
         # Annotations panel (top right)
         annotations_panel = QWidget()
         annotations_layout = QVBoxLayout()
-        annotations_layout.addWidget(QLabel("<b>Annotations</b>"))
         self.annotation_panel = AnnotationPanel()
         self.annotation_panel.annotation_added.connect(self._on_annotation_added)
         self.annotation_panel.annotation_removed.connect(self._on_annotation_removed)
         self.annotation_panel.jump_to_frame.connect(self._on_jump_to_frame)
+        self.annotation_panel.annotation_type_changed.connect(self._on_annotation_type_changed)
+        self.annotation_panel.meta_action_add_keyframe.connect(self._on_meta_action_add_keyframe)
+        self.annotation_panel.meta_action_remove_keyframe.connect(self._on_meta_action_remove_keyframe)
         annotations_layout.addWidget(self.annotation_panel)
         annotations_panel.setLayout(annotations_layout)
 
@@ -271,6 +276,15 @@ class MainWindow(QMainWindow):
             # Load annotations into panel
             self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
 
+            # Load meta-action data
+            if self.meta_action_manager.load(video.uuid):
+                self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+                # If currently in meta-action mode, update the UI for current frame
+                if self.current_annotation_type == AnnotationType.META_ACTION:
+                    self._update_meta_action_ui_for_current_frame()
+            else:
+                self.annotation_panel.clear_keyframes()
+
             self.status_bar.showMessage(f"Loaded: {video.camera_name} - {video.uuid[:8]}")
 
     def _load_videos_for_current_layout(self):
@@ -338,6 +352,41 @@ class MainWindow(QMainWindow):
         if self.egomotion_manager and self.egomotion_manager.is_loaded():
             self.vehicle_data_panel.set_frame(frame_number)
 
+            # If in meta-action mode, also update vehicle data for annotation panel
+            if self.current_annotation_type == AnnotationType.META_ACTION:
+                self._update_meta_action_ui_for_current_frame()
+
+    def _update_meta_action_ui_for_current_frame(self):
+        """Update meta-action UI for the current frame."""
+        frame_number = self.multi_camera_player.get_current_frame_number()
+
+        if self.egomotion_manager and self.egomotion_manager.is_loaded():
+            egomotion_data = self.egomotion_manager.get_data_at_frame(frame_number)
+            if egomotion_data:
+                # Calculate speed from velocity components
+                import math
+                vx = egomotion_data.get('vx', 0.0)
+                vy = egomotion_data.get('vy', 0.0)
+                vz = egomotion_data.get('vz', 0.0)
+                speed = math.sqrt(vx**2 + vy**2 + vz**2)
+
+                # Get acceleration (use ax as longitudinal acceleration)
+                ax = egomotion_data.get('ax', 0.0)
+                ay = egomotion_data.get('ay', 0.0)
+                az = egomotion_data.get('az', 0.0)
+                acceleration = ax  # Use forward acceleration directly
+
+                # Get curvature
+                curvature = egomotion_data.get('curvature', 0.0)
+
+                # Detect meta-actions
+                from utils.meta_action_detector import detect_meta_actions
+                long_action, lat_action = detect_meta_actions(vx, vy, ax, curvature)
+
+                self.annotation_panel.set_vehicle_data(
+                    speed, acceleration, curvature, long_action, lat_action
+                )
+
     @Slot(int, float, str)
     def _on_annotation_added(self, frame_number: int, timestamp: float, text: str):
         """Handle annotation addition.
@@ -380,6 +429,62 @@ class MainWindow(QMainWindow):
             self.status_bar.showMessage("Annotations saved")
         else:
             self.status_bar.showMessage("Failed to save annotations")
+
+    @Slot(str)
+    def _on_annotation_type_changed(self, annotation_type: str):
+        """Handle annotation type change.
+
+        Args:
+            annotation_type: New annotation type ("CoC" or "Meta-action")
+        """
+        if annotation_type == "CoC":
+            self.current_annotation_type = AnnotationType.COC
+        else:
+            self.current_annotation_type = AnnotationType.META_ACTION
+            # Load meta-action data if not already loaded
+            if self.current_video_uuid and not self.meta_action_manager.is_loaded():
+                if self.meta_action_manager.load(self.current_video_uuid):
+                    self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+
+    @Slot(int, int, float, float, float, str, str)
+    def _on_meta_action_add_keyframe(self, frame_index: int, timestamp_us: int, speed: float,
+                                     acceleration: float, curvature: float, long_action: str, lat_action: str):
+        """Handle meta-action keyframe addition.
+
+        Args:
+            frame_index: Frame index
+            timestamp_us: Timestamp in microseconds
+            speed: Speed in m/s
+            acceleration: Acceleration in m/s²
+            curvature: Path curvature
+            long_action: Longitudinal action label
+            lat_action: Lateral action label
+        """
+        if not self.meta_action_manager.is_loaded():
+            return
+
+        self.meta_action_manager.add_keyframe(
+            frame_index, timestamp_us, speed, acceleration, curvature,
+            long_action, lat_action
+        )
+        self.meta_action_manager.save()
+        self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+        self.status_bar.showMessage(f"Added keyframe at frame {frame_index}")
+
+    @Slot(int)
+    def _on_meta_action_remove_keyframe(self, frame_index: int):
+        """Handle meta-action keyframe removal.
+
+        Args:
+            frame_index: Frame index
+        """
+        if not self.meta_action_manager.is_loaded():
+            return
+
+        if self.meta_action_manager.remove_keyframe(frame_index):
+            self.meta_action_manager.save()
+            self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+            self.status_bar.showMessage(f"Removed keyframe at frame {frame_index}")
 
     @Slot()
     def _show_about(self):

@@ -11,12 +11,16 @@ from models.video import Video
 class AnnotationManager:
     """Manages annotation file operations."""
 
-    def __init__(self, labels_dir: str = "labels/coc"):
+    def __init__(self, labels_dir: str = None):
         """Initialize annotation manager.
 
         Args:
-            labels_dir: Directory to store annotation files
+            labels_dir: Directory to store annotation files. If None, uses default from data_loaders
         """
+        if labels_dir is None:
+            from utils.data_loaders import LABELS_DIR
+            labels_dir = str(LABELS_DIR / "coc")
+
         self.labels_dir = Path(labels_dir)
         self.labels_dir.mkdir(parents=True, exist_ok=True)
         self.current_file: Optional[AnnotationFile] = None
@@ -34,7 +38,7 @@ class AnnotationManager:
         self.current_file = AnnotationFile(
             video_id=video.uuid,
             camera_name=video.camera_name,
-            video_path=video.zip_path,
+            video_path=video.frame_dir,  # Use frame_dir instead of zip_path
             annotator=annotator,
         )
         return self.current_file

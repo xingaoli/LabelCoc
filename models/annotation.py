@@ -171,3 +171,155 @@ class AnnotationFile:
             annotator=data.get("annotator", "anonymous"),
             annotations=annotations,
         )
+
+
+@dataclass
+class MetaActionKeyframe:
+    """Represents a single meta-action keyframe annotation.
+
+    Attributes:
+        frame_index: Frame index in the video
+        timestamp_us: Timestamp in microseconds
+        timestamp_sec: Timestamp in seconds
+        long_action: Longitudinal action description (e.g., "Gentle accelerate")
+        lat_action: Lateral action description (e.g., "Go straight")
+        speed: Speed in m/s
+        acceleration: Acceleration in m/s²
+        curvature: Path curvature
+    """
+
+    frame_index: int
+    timestamp_us: int
+    timestamp_sec: float
+    long_action: str
+    lat_action: str
+    speed: float
+    acceleration: float
+    curvature: float
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "frame_index": self.frame_index,
+            "timestamp_us": self.timestamp_us,
+            "timestamp_sec": self.timestamp_sec,
+            "long_action": self.long_action,
+            "lat_action": self.lat_action,
+            "speed": self.speed,
+            "acceleration": self.acceleration,
+            "curvature": self.curvature,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "MetaActionKeyframe":
+        """Create from dictionary."""
+        return cls(
+            frame_index=data["frame_index"],
+            timestamp_us=data["timestamp_us"],
+            timestamp_sec=data["timestamp_sec"],
+            long_action=data["long_action"],
+            lat_action=data["lat_action"],
+            speed=data["speed"],
+            acceleration=data["acceleration"],
+            curvature=data["curvature"],
+        )
+
+
+@dataclass
+class MetaActionFile:
+    """Represents a complete meta-action annotation file for a video.
+
+    Attributes:
+        video_uuid: Unique identifier (UUID) of the video
+        num_frames: Total number of frames in the video
+        num_keyframes: Number of keyframes
+        keyframes: List of meta-action keyframes
+        action_statistics: Statistics about actions (longitudinal, lateral, etc.)
+        keyframe_indices: Indices of keyframes by type
+    """
+
+    video_uuid: str
+    num_frames: int
+    num_keyframes: int
+    keyframes: List[MetaActionKeyframe]
+    action_statistics: dict
+    keyframe_indices: dict
+
+    def get_keyframe(self, frame_index: int) -> Optional[MetaActionKeyframe]:
+        """Get keyframe by frame index.
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            MetaActionKeyframe if found, None otherwise
+        """
+        for kf in self.keyframes:
+            if kf.frame_index == frame_index:
+                return kf
+        return None
+
+    def has_keyframe_at(self, frame_index: int) -> bool:
+        """Check if a keyframe exists at the given frame index.
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            True if keyframe exists, False otherwise
+        """
+        return self.get_keyframe(frame_index) is not None
+
+    def add_keyframe(self, keyframe: MetaActionKeyframe):
+        """Add a new keyframe.
+
+        Args:
+            keyframe: MetaActionKeyframe to add
+        """
+        # Remove existing keyframe at same frame if exists
+        self.keyframes = [kf for kf in self.keyframes if kf.frame_index != keyframe.frame_index]
+        # Add new keyframe
+        self.keyframes.append(keyframe)
+        # Sort by frame index
+        self.keyframes.sort(key=lambda kf: kf.frame_index)
+        # Update count
+        self.num_keyframes = len(self.keyframes)
+
+    def remove_keyframe(self, frame_index: int) -> bool:
+        """Remove keyframe at frame index.
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            True if removed, False if not found
+        """
+        initial_count = len(self.keyframes)
+        self.keyframes = [kf for kf in self.keyframes if kf.frame_index != frame_index]
+        self.num_keyframes = len(self.keyframes)
+        return len(self.keyframes) < initial_count
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization."""
+        return {
+            "video_uuid": self.video_uuid,
+            "num_frames": self.num_frames,
+            "num_keyframes": self.num_keyframes,
+            "keyframes": [kf.to_dict() for kf in self.keyframes],
+            "action_statistics": self.action_statistics,
+            "keyframe_indices": self.keyframe_indices,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "MetaActionFile":
+        """Create from dictionary."""
+        keyframes = [MetaActionKeyframe.from_dict(kf) for kf in data.get("keyframes", [])]
+
+        return cls(
+            video_uuid=data["video_uuid"],
+            num_frames=data["num_frames"],
+            num_keyframes=data["num_keyframes"],
+            keyframes=keyframes,
+            action_statistics=data.get("action_statistics", {}),
+            keyframe_indices=data.get("keyframe_indices", {}),
+        )

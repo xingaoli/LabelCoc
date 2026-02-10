@@ -1,14 +1,5 @@
 """Utility functions for LabelCoc."""
 
-from utils.file_utils import ensure_directory, get_relative_path
-
-# 可选导入 - 如果cv2不可用则跳过
-try:
-    from utils.video_utils import format_timestamp, get_video_info
-    _video_utils_available = True
-except ImportError:
-    _video_utils_available = False
-
 # 导入轨迹投影相关模块
 from utils.camera.base import CameraBase
 from utils.camera.ftheta import FThetaCamera
@@ -22,8 +13,6 @@ from utils.trajectory_projection import (
 )
 
 __all__ = [
-    "ensure_directory",
-    "get_relative_path",
     "CameraBase",
     "FThetaCamera",
     "transform_to_ego_t0_frame",
@@ -33,7 +22,3 @@ __all__ = [
     "project_future_trajectory",
     "get_trajectory_colors",
 ]
-
-# 如果video_utils可用，也导出它们
-if _video_utils_available:
-    __all__.extend(["format_timestamp", "get_video_info"])

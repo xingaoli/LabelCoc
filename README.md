@@ -4,19 +4,19 @@
 
 ## 项目概述
 
-一个用于自动驾驶数据集的多相机图像序列标注工具，支持6相机同步播放、实时车辆数据显示、关键帧行为推理文本标注、轨迹投影可视化。
+一个用于自动驾驶数据集的多相机图像序列标注工具，支持6相机同步播放、实时车辆数据显示、Meta-Action关键帧标注、轨迹投影可视化。
 
 ### 核心功能
-- **6相机同步播放** - 同时显示多个相机视角
+- **6相机同步播放** - 同时显示多个相机视角（图像序列，10Hz）
 - **精确帧控制** - 播放/暂停/逐帧前进后退
 - **实时数据可视化** - 速度、加速度、转向、油门折线图
-- **文本标注** - 按关键帧添加行为推理标注
+- **Meta-Action标注** - 纵向/横向动作关键帧标注（自动检测+手动添加）
 - **轨迹投影** - 自车未来运动轨迹投影到前视相机
 - **智能搜索** - 树形列表 + UUID搜索
 
 ### 技术栈
 - **UI框架**: PySide6 (Qt6官方Python绑定)
-- **图像加载**: OpenCV (图像序列)
+- **图像加载**: OpenCV (预提取的图像序列)
 - **数据可视化**: pyqtgraph (实时折线图)
 - **数据存储**: JSON格式
 - **开发环境**: Ubuntu 24.04, Python 3.12, uv包管理
@@ -90,19 +90,25 @@ LabelCoc/
 │       └── annotation_panel.py      # 标注面板
 ├── core/                            # 核心逻辑
 │   ├── image_sequence_manager.py    # 图像序列加载管理
-│   ├── annotation_manager.py        # 标注CRUD
+│   ├── annotation_manager.py        # CoC标注CRUD
+│   ├── meta_action_manager.py       # Meta-Action标注CRUD
 │   ├── dataset_scanner.py           # 数据集扫描
 │   └── egomotion_manager.py         # 车辆数据管理
 ├── models/                          # 数据模型
-│   ├── annotation.py                # 标注数据模型
+│   ├── annotation.py                # 标注数据模型（CoC + Meta-Action）
 │   └── video.py                     # 视频元数据模型
 ├── utils/                           # 工具函数
 │   ├── trajectory_projection.py     # 轨迹投影计算
+│   ├── meta_action_detector.py      # Meta-Action检测
+│   ├── camera/                      # 相机模型
+│   │   ├── base.py                  # 相机基类
+│   │   └── ftheta.py                # FTheta相机模型
 │   └── data_loaders.py              # 数据加载工具
 ├── docs/                            # 文档
 │   ├── PROJECT_STRUCTURE.md         # 项目结构说明
 │   ├── DATA_FORMAT.md               # 数据格式说明
 │   ├── features/                    # 功能特性文档
+│   │   └── trajectory_projection.md
 │   └── archive/                     # 归档文档
 ├── examples/                        # 示例代码
 │   └── demo_trajectory_projection.py
@@ -110,8 +116,10 @@ LabelCoc/
 │   └── archive/                     # 归档测试
 ├── data/                            # 数据目录（不提交）
 │   └── PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar/
-└── labels/                          # 标注输出（不提交）
-    └── coc/                         # JSON格式标注
+└── {DATA_ROOT}/labels/              # 标注输出（数据集目录）
+    ├── coc/                         # CoC格式标注
+    ├── meta_actions/                # Meta-Action标注（原始）
+    └── meta_actions_edit/           # Meta-Action标注（编辑层）
 ```
 
 ## 功能特性
@@ -122,6 +130,7 @@ LabelCoc/
 - **播放控制** - ▶ Play / ⏸ Pause / ◀ Previous / ▶ Next
 - **进度控制** - 拖动滑块快速跳转
 - **帧信息** - 显示当前帧号和时间戳
+- **图像序列加载** - 预提取的帧（10Hz），直接索引访问
 
 ### 2. 轨迹投影
 - **自车轨迹可视化** - 未来5秒运动轨迹
@@ -141,10 +150,19 @@ LabelCoc/
 - **树形结构** - 按相机分组
 - **UUID搜索** - 实时过滤
 
-### 5. 标注功能
-- **文本标注** - 行为推理描述
+### 5. Meta-Action标注（默认）
+- **自动检测** - 实时显示纵向/横向动作分类
+- **关键帧标注** - 一键添加当前帧为关键帧
+- **动作分类**：
+  - 纵向：Gentle accelerate, Gentle decelerate, Maintain speed, Stop, Strong accelerate, Strong decelerate, Reverse
+  - 横向：Go straight, Steer left, Steer right, Sharp steer left, Sharp steer right
+- **分层存储** - 编辑层（meta_actions_edit/）+ 原始层（meta_actions/）
+- **实时数据** - 从egomotion数据自动提取速度、加速度、曲率
+
+### 6. CoC文本标注（备选）
+- **行为推理描述** - 自由文本输入
 - **按帧标注** - 精确到关键帧
-- **JSON存储** - labels/coc/[UUID].json
+- **JSON存储** - {DATA_ROOT}/labels/coc/[UUID].json
 
 ## 使用指南
 
@@ -152,8 +170,17 @@ LabelCoc/
 1. **选择视频** - 右侧树形列表点击视频
 2. **播放控制** - 使用播放按钮
 3. **轨迹显示** - 勾选 "Trajectory: Show" 显示轨迹
-4. **添加标注** - 暂停后输入文本并添加
+4. **Meta-Action标注**：
+   - 浏览视频，查看实时检测的动作（默认模式）
+   - 点击 "Add as Keyframe" 添加当前帧为关键帧
+   - 在 "All Keyframes" 列表中管理已添加的关键帧
+   - 双击列表项跳转到对应帧
 5. **查看数据** - 右侧折线图实时更新
+
+### 注释类型切换
+- 右上角下拉框选择 "Meta-action" 或 "CoC"
+- Meta-action：关键帧标注（纵向/横向动作）
+- CoC：自由文本行为推理描述
 
 ### 快捷键（计划中）
 - `Space` - 播放/暂停

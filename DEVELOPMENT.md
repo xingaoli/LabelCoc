@@ -1,5 +1,131 @@
 # 项目开发日志
 
+## 2026-02-10 Meta-Action 标注功能实现
+
+### 今日完成
+
+#### ✅ Meta-Action 标注功能完整实现
+
+**核心功能**：
+- Meta-Action 关键帧标注（纵向 + 横向动作分类）
+- 实时动作检测（从 egomotion 数据自动计算）
+- 分层存储设计（原始层 + 编辑层）
+- 与 CoC 标注模式切换支持
+
+**动作分类**（基于 CoC 论文 Table 5）：
+- **纵向动作**：Gentle accelerate, Gentle decelerate, Maintain speed, Stop, Strong accelerate, Strong decelerate, Reverse
+- **横向动作**：Go straight, Steer left, Steer right, Sharp steer left, Sharp steer right, Reverse left, Reverse right
+
+**技术实现**：
+
+1. **新增 MetaActionManager** (`core/meta_action_manager.py`)
+   - 分层读取：优先从 `meta_actions_edit/` 加载，否则从 `meta_actions/` 加载
+   - 关键帧 CRUD：添加、删除、查询
+   - 按chunk组织文件：`meta_actions_edit/{chunk_name}/{uuid}.egomotion.meta_actions.json`
+   - 保护原始数据：编辑层不修改原始文件
+
+2. **新增 MetaActionDetector** (`utils/meta_action_detector.py`)
+   - 实时检测纵向动作（基于加速度、速度）
+   - 实时检测横向动作（基于曲率）
+   - 提取自官方代码 `datasets_official_code/physical_ai_av_datasets_src/3_meta_action_annotation.py`
+   - 单帧检测函数，无需平滑处理
+
+3. **更新 AnnotationPanel** (`ui/widgets/annotation_panel.py`)
+   - 双模式支持：CoC 文本标注 / Meta-Action 关键帧标注
+   - 模式切换下拉框
+   - Meta-Action 模式：
+     - 实时显示当前帧检测到的动作
+     - 显示是否为关键帧
+     - 添加/删除关键帧按钮
+     - 所有关键帧列表
+   - 默认使用 Meta-Action 模式
+
+4. **更新数据模型** (`models/annotation.py`)
+   - 新增 `MetaActionKeyframe` 数据类
+   - 新增 `MetaActionFile` 数据类
+   - 支持关键帧 CRUD 操作
+
+5. **环境变量配置**
+   - 添加 `LABELS_DIR` 环境变量支持（默认：`{DATA_ROOT}/labels/`）
+   - 标注路径从项目根目录迁移到数据集目录
+
+**数据流**：
+```
+用户操作 → 帧变化 → EgomotionManager.get_data_at_frame()
+    ↓
+MetaActionDetector.detect_meta_actions(vx, vy, ax, curvature)
+    ↓
+显示 long_action, lat_action, speed, acceleration, curvature
+    ↓
+用户点击 "Add as Keyframe"
+    ↓
+MetaActionManager.add_keyframe()
+    ↓
+保存到 meta_actions_edit/{chunk}/{uuid}.json
+```
+
+**文件组织**：
+```
+{DATA_ROOT}/labels/
+├── coc/                      # CoC 标注（文本）
+├── meta_actions/             # Meta-Action 原始标注（只读）
+│   └── meta_actions.chunk_0000/
+│       └── {uuid}.egomotion.meta_actions.json
+└── meta_actions_edit/        # Meta-Action 编辑层（用户修改）
+    └── meta_actions.chunk_0000/
+        └── {uuid}.egomotion.meta_actions.json
+```
+
+#### ✅ 代码清理
+
+**删除未使用的文件**：
+- `core/video_manager.py` - 被 ImageSequenceManager 取代
+- `utils/file_utils.py` - 未使用
+- `utils/video_utils.py` - 未使用
+
+**删除未使用的函数** (`utils/data_loaders.py`)：
+- `find_video_file()`
+- `load_video_frame_info()`
+- `get_frame_timestamp()`
+- `load_sample_data()`
+
+**更新 `utils/__init__.py`**：
+- 移除已删除模块的导入
+- 保留 trajectory_projection 和 camera 相关导入
+
+#### ✅ Bug 修复
+
+**修复 Video 模型缺少 zip_path 属性问题**：
+- `AnnotationManager.create_new()` 尝试访问 `video.zip_path`
+- 修改为使用 `video.frame_dir` 代替
+
+#### ✅ 文档更新
+
+- 更新 README.md：添加 Meta-Action 功能说明
+- 更新 PROJECT_STRUCTURE.md：添加新模块和流程图
+- 更新 DATA_FORMAT.md：添加 Meta-Action 格式说明
+
+### 当前状态
+
+✅ Meta-Action 标注功能完整实现
+✅ 实时动作检测正常工作
+✅ 分层存储机制正确实现
+✅ UI 默认使用 Meta-Action 模式
+✅ 代码清理完成
+✅ 文档更新完成
+
+### 已知问题
+
+无重大问题
+
+### 后续计划
+
+- [ ] 添加批量标注功能
+- [ ] 性能优化：缓存动作检测结果
+- [ ] 支持自定义动作分类阈值
+
+---
+
 ## 2026-02-10 图像序列替代视频解码
 
 ### 今日完成

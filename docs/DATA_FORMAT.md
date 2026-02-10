@@ -4,128 +4,314 @@
 
 ### 目录组织
 ```
-data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar/
-├── camera/                          # 相机数据
+{DATA_ROOT}/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar/
+├── camera/                          # 相机数据（H265视频）
 │   ├── camera_front_wide_120fov/    # 前视广角
 │   ├── camera_front_tele_30fov/     # 前视长焦
 │   ├── camera_rear_left_70fov/      # 后视左侧
 │   ├── camera_rear_right_70fov/     # 后视右侧
 │   ├── camera_cross_left_120fov/    # 交叉左侧
 │   ├── camera_cross_right_120fov/   # 交叉右侧
-│   ├── camera_rear_tele_30fov/      # 后视长焦
 │   └── [camera_name].chunk_*.zip    # 数据包
 ├── calibration/                     # 标定数据
-├── metadata/                        # 元数据
+│   ├── camera_intrinsics/           # 相机内参
+│   └── sensor_extrinsics/           # 传感器外参
 ├── labels/                          # 原始标注
-│   └── coc/                         # COC格式标注
+│   ├── egomotion_corrected/         # 校正后的egomotion数据
+│   ├── coc/                         # CoC格式标注
+│   └── meta_actions/                # Meta-Action标注
+├── frames/                          # 预提取的图像序列
+│   └── [camera_name].chunk_*/
+│       └── [uuid]/
+│           └── frame_XXXXXX.jpg     # 10Hz帧图像
 ├── clip_index.parquet              # 片段索引
 └── features.csv                    # 特征文件
 ```
 
-## 视频数据格式
+## 图像序列格式
 
-### Zip文件内容
-每个zip文件包含多个视频样本，每个样本包括：
+### 预提取帧目录
+从视频预提取的帧存储在 `frames/` 目录：
 
 ```
-[UUID].[camera_name].mp4                    # H265视频
-[UUID].[camera_name].timestamps.parquet     # 时间戳
-[UUID].[camera_name].blurred_boxes.parquet  # 模糊框
+frames/
+├── camera_front_wide_120fov.chunk_0000/
+│   ├── 01d3588e-bca7-4a18-8e74-c6cfe9e996db/
+│   │   ├── frame_000000.jpg
+│   │   ├── frame_000001.jpg
+│   │   ├── frame_000002.jpg
+│   │   └── ...
+│   └── 038678de-6307-4cd2-a3c9-5d64e1fb8862/
+│       ├── frame_000000.jpg
+│       └── ...
+└── camera_cross_left_120fov.chunk_0000/
+    └── ...
 ```
 
-### 示例
+**格式说明**：
+- 帧率：10Hz（每秒10帧）
+- 命名：`frame_XXXXXX.jpg`（6位数字，从000000开始）
+- 组织：按UUID分组，每个UUID一个独立目录
+
+## Egomotion 数据格式
+
+### egomotion_corrected/*.parquet
+校正后的egomotion数据，已与相机帧时间对齐。
+
+**字段说明**：
+| 字段 | 类型 | 说明 |
+|------|------|------|
+| timestamp | int | 时间戳（微秒） |
+| x, y, z | float | 位置（米） |
+| qx, qy, qz, qw | float | 旋转四元数 |
+| vx, vy, vz | float | 速度（米/秒） |
+| ax, ay, az | float | 加速度（米/秒²） |
+| curvature | float | 路径曲率（1/米） |
+
+**文件格式**：
 ```
-25cd4769-5dcf-4b53-a351-bf2c5deb6124.camera_front_wide_120fov.mp4
-25cd4769-5dcf-4b53-a351-bf2c5deb6124.camera_front_wide_120fov.timestamps.parquet
-25cd4769-5dcf-4b53-a351-bf2c5deb6124.camera_front_wide_120fov.blurred_boxes.parquet
-```
-
-## 标注数据格式（待设计）
-
-### 方案A: YAML格式
-```yaml
-# labels/coc/[UUID].yaml
-video_id: "25cd4769-5dcf-4b53-a351-bf2c5deb6124"
-camera_name: "camera_front_wide_120fov"
-video_path: "data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar/camera/camera_front_wide_120fov/camera_front_wide_120fov.chunk_0000.zip"
-created_at: "2026-02-02T15:30:00Z"
-updated_at: "2026-02-02T16:00:00Z"
-annotator: "username"
-
-annotations:
-  - frame_number: 1234
-    timestamp: 12.34  # 秒
-    text: "车辆变道"
-    created_at: "2026-02-02T15:35:00Z"
-
-  - frame_number: 5678
-    timestamp: 56.78
-    text: "行人穿越"
-    created_at: "2026-02-02T15:40:00Z"
+{DATA_ROOT}/labels/egomotion_corrected/
+└── egomotion.chunk_*.zip
+    └── {uuid}.egomotion.parquet
 ```
 
-### 方案B: JSON格式
+**特点**：
+- 与相机帧完全对齐，直接索引访问
+- 无需时间戳插值
+- frame_index 0 对应 frame_000000.jpg
+
+## 标注数据格式
+
+### 目录结构
+```
+{DATA_ROOT}/labels/
+├── coc/                         # CoC 文本标注
+│   └── {uuid}.json
+├── meta_actions/                # Meta-Action 标注（原始，只读）
+│   └── meta_actions.chunk_*/
+│       └── {uuid}.egomotion.meta_actions.json
+└── meta_actions_edit/           # Meta-Action 标注（编辑层，用户修改）
+    └── meta_actions.chunk_*/
+        └── {uuid}.egomotion.meta_actions.json
+```
+
+### CoC 标注格式
+
+**文件路径**：`{DATA_ROOT}/labels/coc/{uuid}.json`
+
 ```json
 {
-  "video_id": "25cd4769-5dcf-4b53-a351-bf2c5deb6124",
+  "video_id": "01d3588e-bca7-4a18-8e74-c6cfe9e996db",
   "camera_name": "camera_front_wide_120fov",
-  "video_path": "data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar/camera/camera_front_wide_120fov/camera_front_wide_120fov.chunk_0000.zip",
-  "created_at": "2026-02-02T15:30:00Z",
-  "updated_at": "2026-02-02T16:00:00Z",
+  "video_path": "/path/to/frames/camera_front_wide_120fov.chunk_0000/01d3588e-bca7-4a18-8e74-c6cfe9e996db",
+  "created_at": "2026-02-10T10:00:00",
+  "updated_at": "2026-02-10T12:00:00",
   "annotator": "username",
   "annotations": [
     {
-      "frame_number": 1234,
-      "timestamp": 12.34,
-      "text": "车辆变道",
-      "created_at": "2026-02-02T15:35:00Z"
+      "frame_number": 123,
+      "timestamp": 12.3,
+      "text": "车辆变道，注意到左侧有较快车辆接近",
+      "created_at": "2026-02-10T10:05:00"
     },
     {
-      "frame_number": 5678,
-      "timestamp": 56.78,
-      "text": "行人穿越",
-      "created_at": "2026-02-02T15:40:00Z"
+      "frame_number": 456,
+      "timestamp": 45.6,
+      "text": "行人穿越马路，减速等待",
+      "created_at": "2026-02-10T10:10:00"
     }
   ]
 }
 ```
 
-## 时间戳数据格式
+**字段说明**：
+- `video_id`: 视频 UUID
+- `camera_name`: 相机名称
+- `video_path`: 图像序列目录路径
+- `annotations`: 标注列表
+  - `frame_number`: 帧号（从0开始）
+  - `timestamp`: 时间戳（秒）
+  - `text`: 行为推理描述文本
+  - `created_at`: 创建时间
 
-### timestamps.parquet
-包含每帧的时间戳信息（待确认具体字段）
+### Meta-Action 标注格式
 
-## 模糊框数据格式
+**文件路径**：
+- 原始：`{DATA_ROOT}/labels/meta_actions/meta_actions.chunk_*/{uuid}.egomotion.meta_actions.json`
+- 编辑：`{DATA_ROOT}/labels/meta_actions_edit/meta_actions.chunk_*/{uuid}.egomotion.meta_actions.json`
 
-### blurred_boxes.parquet
-包含隐私模糊区域信息（待确认具体字段）
-
-## 索引数据格式
-
-### clip_index.parquet
-所有视频片段的索引信息（待确认具体字段）
-
-## 标注输出目录
-
+```json
+{
+  "video_uuid": "01d3588e-bca7-4a18-8e74-c6cfe9e996db.egomotion",
+  "num_frames": 200,
+  "num_keyframes": 14,
+  "keyframes": [
+    {
+      "frame_index": 0,
+      "timestamp_us": 0,
+      "timestamp_sec": 0.0,
+      "long_action": "Maintain speed",
+      "lat_action": "Go straight",
+      "speed": 6.764,
+      "acceleration": 1.184,
+      "curvature": -0.001122
+    },
+    {
+      "frame_index": 13,
+      "timestamp_us": 1300000,
+      "timestamp_sec": 1.3,
+      "long_action": "Gentle accelerate",
+      "lat_action": "Go straight",
+      "speed": 8.231,
+      "acceleration": 0.823,
+      "curvature": -0.000856
+    },
+    {
+      "frame_index": 50,
+      "timestamp_us": 5000000,
+      "timestamp_sec": 5.0,
+      "long_action": "Gentle decelerate",
+      "lat_action": "Steer left",
+      "speed": 11.628,
+      "acceleration": -0.503,
+      "curvature": 0.003421
+    }
+  ],
+  "action_statistics": {
+    "longitudinal": {
+      "Maintain speed": 5,
+      "Gentle accelerate": 3,
+      "Gentle decelerate": 6
+    },
+    "lateral": {
+      "Go straight": 8,
+      "Steer left": 3,
+      "Steer right": 3
+    },
+    "total_longitudinal": 14,
+    "total_lateral": 14
+  },
+  "keyframe_indices": {
+    "longitudinal": [0, 13, 26, 50, 78, 100, 130, 156, 180],
+    "lateral": [0, 50, 78, 100],
+    "combined": [0, 13, 26, 50, 78, 100, 130, 156, 180]
+  }
+}
 ```
-labels/coc/
-├── [UUID1].yaml  # 或 .json
-├── [UUID2].yaml
-└── ...
+
+**字段说明**：
+- `video_uuid`: 视频 UUID（带 .egomotion 后缀）
+- `num_frames`: 总帧数
+- `num_keyframes`: 关键帧数量
+- `keyframes`: 关键帧列表
+  - `frame_index`: 帧索引
+  - `timestamp_us`: 时间戳（微秒）
+  - `timestamp_sec`: 时间戳（秒）
+  - `long_action`: 纵向动作标签
+  - `lat_action`: 横向动作标签
+  - `speed`: 速度（米/秒）
+  - `acceleration`: 加速度（米/秒²）
+  - `curvature`: 曲率（1/米）
+- `action_statistics`: 动作统计（编辑层为空对象）
+- `keyframe_indices`: 关键帧索引（编辑层为空对象）
+
+**动作分类**：
+
+纵向动作：
+- `Maintain speed` - 保持速度
+- `Gentle accelerate` - 轻微加速
+- `Gentle decelerate` - 轻微减速
+- `Strong accelerate` - 强力加速
+- `Strong decelerate` - 强力减速
+- `Stop` - 停止
+- `Reverse` - 倒车
+
+横向动作：
+- `Go straight` - 直行
+- `Steer left` - 左转
+- `Steer right` - 右转
+- `Sharp steer left` - 急左转
+- `Sharp steer right` - 急右转
+- `Reverse left` - 倒车左转
+- `Reverse right` - 倒车右转
+
+### 分层存储机制
+
+**读取优先级**：
+1. 优先从 `meta_actions_edit/` 读取
+2. 如果编辑层不存在，从 `meta_actions/` 读取原始数据
+
+**写入逻辑**：
+- 所有用户修改保存到 `meta_actions_edit/`
+- 原始 `meta_actions/` 保持不变（只读）
+
+**编辑层特点**：
+- 只保留关键帧信息
+- `action_statistics` 和 `keyframe_indices` 为空对象 `{}`
+- 不包含统计数据，简化存储
+
+## 相机标定数据格式
+
+### camera_intrinsics/*.parquet
+**索引**：`(clip_id, camera_name)`
+
+**字段**：
+| 字段 | 说明 |
+|------|------|
+| cx, cy | 主点坐标（像素） |
+| width, height | 图像尺寸 |
+| bw_poly_0~4 | 黑白响应多项式系数（5个） |
+
+### sensor_extrinsics/*.parquet
+**索引**：`(clip_id, sensor_name)`
+
+**字段**：
+| 字段 | 说明 |
+|------|------|
+| qx, qy, qz, qw | 旋转四元数 |
+| x, y, z | 平移向量（米） |
+
+## 环境变量配置
+
+### .env 文件
+```bash
+# 数据集根目录
+DATA_ROOT=/path/to/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar
+
+# 标注目录（可选，默认为 DATA_ROOT/labels）
+LABELS_DIR=/path/to/labels
 ```
 
-### 命名规则
-使用视频UUID作为文件名，确保一一对应
+### 默认路径
+- `DATA_ROOT`: 默认 `/home/xingao/data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar`
+- `LABELS_DIR`: 默认 `{DATA_ROOT}/labels/`
+
+## 文件命名规则
+
+### 视频 UUID
+- 格式：`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`
+- 示例：`01d3588e-bca7-4a18-8e74-c6cfe9e996db`
+
+### Meta-Action 文件名
+- 格式：`{uuid}.egomotion.meta_actions.json`
+- 示例：`01d3588e-bca7-4a18-8e74-c6cfe9e996db.egomotion.meta_actions.json`
+
+### CoC 标注文件名
+- 格式：`{uuid}.json`
+- 示例：`01d3588e-bca7-4a18-8e74-c6cfe9e996db.json`
 
 ## 设计考虑
 
-### 待确定问题
-1. 是否需要支持多相机同步标注？
-2. 是否需要存储标注的置信度？
-3. 是否需要支持标注标签/分类？
-4. 是否需要版本控制？
+### Meta-Action vs CoC
+- **Meta-Action**: 结构化关键帧标注，自动检测 + 用户确认
+- **CoC**: 自由文本行为推理描述，完全手动输入
 
-### 扩展性考虑
+### 分层存储优势
+- **保护原始数据**: 用户修改不影响原始标注
+- **版本管理**: 可追踪用户修改
+- **灵活恢复**: 可随时恢复到原始状态
+
+### 可扩展性
 - 预留字段支持未来功能
 - 支持标注元数据（创建时间、修改时间、标注者）
-- 支持标注间的关系（前后关联）
+- 支持多种标注类型共存

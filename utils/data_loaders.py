@@ -5,9 +5,8 @@
 import os
 import numpy as np
 import pandas as pd
-import json
 from pathlib import Path
-from typing import Dict, Tuple, Optional
+from typing import Dict
 
 # 加载环境变量
 from dotenv import load_dotenv
@@ -15,6 +14,9 @@ load_dotenv()
 
 # 数据根目录（从环境变量读取）
 DATA_ROOT = Path(os.getenv("DATA_ROOT", "/home/xingao/data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar"))
+
+# 标注目录（从环境变量读取，默认为 DATA_ROOT/labels）
+LABELS_DIR = Path(os.getenv("LABELS_DIR", DATA_ROOT / "labels"))
 
 
 def load_egomotion(clip_id: str) -> pd.DataFrame:
@@ -182,128 +184,3 @@ def load_camera_extrinsics(clip_id: str, camera_name: str = 'front_wide') -> Dic
             continue
 
     raise FileNotFoundError(f"找不到相机外参，clip_id: {clip_id}, camera: {camera_name}")
-
-
-def find_video_file(clip_id: str, camera_name: str = 'front_wide') -> Optional[Path]:
-    """
-    查找视频文件（从zip文件中提取）
-
-    Args:
-        clip_id: 视频clip的ID
-        camera_name: 相机名称
-
-    Returns:
-        提取后的视频文件路径
-    """
-    import zipfile
-    import tempfile
-
-    camera_mapping = {
-        'front_wide': 'camera_front_wide_120fov',
-        'front_narrow': 'camera_front_tele_30fov',
-        'left': 'camera_cross_left_120fov',
-        'right': 'camera_cross_right_120fov',
-        'rear_left': 'camera_rear_left_70fov',
-        'rear_right': 'camera_rear_right_70fov',
-    }
-
-    actual_camera_name = camera_mapping.get(camera_name, camera_name)
-
-    # 视频文件所在目录
-    camera_dir = DATA_ROOT / "camera" / actual_camera_name
-
-    # 目标视频文件名
-    target_filename = f"{clip_id}.{actual_camera_name}.mp4"
-
-    # 在temp目录创建一个缓存目录
-    cache_dir = Path(tempfile.gettempdir()) / "labelcoc_cache"
-    cache_dir.mkdir(exist_ok=True)
-    cached_video_path = cache_dir / target_filename
-
-    # 如果缓存中已存在，直接返回
-    if cached_video_path.exists():
-        return cached_video_path
-
-    # 遍历所有zip文件查找目标视频
-    for chunk_file in camera_dir.glob(f"{actual_camera_name}.chunk_*.zip"):
-        try:
-            with zipfile.ZipFile(chunk_file, 'r') as zf:
-                if target_filename in zf.namelist():
-                    # 从zip中提取视频到缓存目录
-                    zf.extract(target_filename, cache_dir)
-                    print(f"  从 {chunk_file.name} 提取视频到缓存")
-                    return cached_video_path
-        except Exception:
-            continue
-
-    return None
-
-
-def load_video_frame_info(clip_id: str, camera_name: str = 'front_wide') -> Dict:
-    """
-    加载视频基本信息
-
-    Args:
-        clip_id: 视频clip的ID
-        camera_name: 相机名称
-
-    Returns:
-        包含视频路径、FPS等信息的字典
-    """
-    from core.video_manager import VideoManager
-
-    video_path = find_video_file(clip_id, camera_name)
-
-    if video_path is None:
-        raise FileNotFoundError(f"找不到视频文件，clip_id: {clip_id}, camera: {camera_name}")
-
-    # 使用VideoManager加载视频
-    video_manager = VideoManager(str(video_path))
-
-    info = {
-        'video_path': str(video_path),
-        'fps': video_manager.fps,
-        'frame_count': video_manager.frame_count,
-        'duration': video_manager.frame_count / video_manager.fps if video_manager.fps > 0 else 0,
-    }
-
-    return info
-
-
-def get_frame_timestamp(frame_number: int, fps: float) -> int:
-    """
-    将帧号转换为时间戳（微秒）
-
-    Args:
-        frame_number: 帧号
-        fps: 帧率
-
-    Returns:
-        时间戳（微秒）
-    """
-    timestamp_sec = frame_number / fps if fps > 0 else 0.0
-    timestamp_us = int(timestamp_sec * 1_000_000)
-    return timestamp_us
-
-
-def load_sample_data() -> Tuple:
-    """
-    加载示例数据（用于测试）
-
-    Returns:
-        (egomotion_data, camera_intrinsics, camera_extrinsics, video_info)
-    """
-    # 这里使用一个硬编码的clip_id作为示例
-    # 实际使用时需要替换为真实的clip_id
-    sample_clip_id = "0a0684be-9eb3-4431-a4e7-df826224c6be"
-
-    try:
-        egomotion_data = load_egomotion(sample_clip_id)
-        camera_intrinsics = load_camera_intrinsics(sample_clip_id, 'front_wide')
-        camera_extrinsics = load_camera_extrinsics(sample_clip_id, 'front_wide')
-        video_info = load_video_frame_info(sample_clip_id, 'front_wide')
-
-        return egomotion_data, camera_intrinsics, camera_extrinsics, video_info
-    except FileNotFoundError as e:
-        print(f"警告: 无法加载示例数据: {e}")
-        return None, None, None, None
