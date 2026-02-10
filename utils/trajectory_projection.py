@@ -197,7 +197,7 @@ def project_future_trajectory(
         future_duration: 未来轨迹时长（秒）
         time_interval: 轨迹点时间间隔（秒）
         camera_intrinsics: 相机内参数组（可选，如果已提供ftheta_camera则不需要）
-        camera_extrinsics: 相机外参字典（可选，如果已提供ftheta_camera则不需要）
+        camera_extrinsics: 相机外参字典（必须）
         ftheta_camera: 已初始化的FTheta相机实例（可选）
 
     Returns:

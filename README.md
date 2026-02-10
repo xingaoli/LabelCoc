@@ -36,6 +36,50 @@ pip install -r requirements.txt
 uv run python main.py
 ```
 
+## 测试
+
+项目包含5个渐进式测试，帮助你逐步理解项目机制：
+
+### 测试概览
+
+| 测试文件 | 内容 | 依赖 | 数据集需求 |
+|---------|------|------|-----------|
+| `01_test_models.py` | 数据模型（Annotation, Video） | 无 | 无 |
+| `02_test_core_managers.py` | 核心管理器（标注、数据集扫描、视频管理） | 01 | 可选 |
+| `03_test_utils.py` | 工具函数（相机模型、轨迹投影） | 01-02 | **必需** |
+| `04_test_widgets.py` | UI组件测试 | 01-03 | 无 |
+| `05_test_integration.py` | 集成测试（端到端） | 01-04 | **必需** |
+
+### 运行测试
+
+```bash
+# 依次运行所有测试（推荐顺序）
+uv run python tests/01_test_models.py
+uv run python tests/02_test_core_managers.py
+uv run python tests/03_test_utils.py
+uv run python tests/04_test_widgets.py
+uv run python tests/05_test_integration.py
+```
+
+### 配置数据集路径
+
+测试03和05需要真实数据集。在项目根目录创建 `.env` 文件：
+
+```bash
+# 方式1: 使用DATA_ROOT
+DATA_ROOT=/path/to/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar
+
+# 方式2: 使用LABELCOC_DATASET_PATH
+LABELCOC_DATASET_PATH=/path/to/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar
+```
+
+### 测试说明
+
+1. **测试01-02**: 无需数据集，可立即运行
+2. **测试03**: 需要数据集，测试相机模型和轨迹投影
+3. **测试04**: 需要GUI环境（DISPLAY或WAYLAND_DISPLAY）
+4. **测试05**: 完整的端到端测试，验证所有组件协同工作
+
 ## 项目结构
 
 ```
