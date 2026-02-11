@@ -86,8 +86,8 @@ class MetaActionManager:
             if not chunk_dir.is_dir():
                 continue
 
-            # Build filename
-            filename = f"{video_uuid}.egomotion.meta_actions.json"
+            # Build filename (no egomotion suffix)
+            filename = f"{video_uuid}.meta_actions.json"
             file_path = chunk_dir / filename
 
             if file_path.exists():
@@ -106,7 +106,7 @@ class MetaActionManager:
     def save(self) -> bool:
         """Save current meta-action file to edit layer.
 
-        The file is saved to meta_actions_edit/{current_chunk}/{current_uuid}.egomotion.meta_actions.json
+        The file is saved to meta_actions_edit/{current_chunk}/{current_uuid}.meta_actions.json
         Original files in meta_actions/ are never modified.
 
         Edit version does NOT include action_statistics and keyframe_indices fields,
@@ -123,8 +123,8 @@ class MetaActionManager:
             chunk_dir = self.edit_dir / self.current_chunk
             chunk_dir.mkdir(parents=True, exist_ok=True)
 
-            # Build file path
-            filename = f"{self.current_uuid}.egomotion.meta_actions.json"
+            # Build file path (no egomotion suffix)
+            filename = f"{self.current_uuid}.meta_actions.json"
             file_path = chunk_dir / filename
 
             # Create simplified dict without action_statistics and keyframe_indices
@@ -284,10 +284,13 @@ class MetaActionManager:
         }
 
     def _normalize_uuid(self, video_uuid: str) -> str:
-        """Normalize video UUID by removing .egomotion suffix if present.
+        """Normalize video UUID by removing legacy .egomotion suffix if present.
+
+        Note: Current file format is {uuid}.meta_actions.json (no egomotion suffix).
+        This method handles backward compatibility with old format.
 
         Args:
-            video_uuid: Video UUID (with or without .egomotion suffix)
+            video_uuid: Video UUID (possibly with legacy .egomotion suffix)
 
         Returns:
             Normalized UUID without .egomotion suffix

@@ -89,10 +89,10 @@ frames/
 │   └── {uuid}.json
 ├── meta_actions/                # Meta-Action 标注（原始，只读）
 │   └── meta_actions.chunk_*/
-│       └── {uuid}.egomotion.meta_actions.json
+│       └── {uuid}.meta_actions.json
 └── meta_actions_edit/           # Meta-Action 标注（编辑层，用户修改）
     └── meta_actions.chunk_*/
-        └── {uuid}.egomotion.meta_actions.json
+        └── {uuid}.meta_actions.json
 ```
 
 ### CoC 标注格式
@@ -137,12 +137,12 @@ frames/
 ### Meta-Action 标注格式
 
 **文件路径**：
-- 原始：`{DATA_ROOT}/labels/meta_actions/meta_actions.chunk_*/{uuid}.egomotion.meta_actions.json`
-- 编辑：`{DATA_ROOT}/labels/meta_actions_edit/meta_actions.chunk_*/{uuid}.egomotion.meta_actions.json`
+- 原始：`{DATA_ROOT}/labels/meta_actions/meta_actions.chunk_*/{uuid}.meta_actions.json`
+- 编辑：`{DATA_ROOT}/labels/meta_actions_edit/meta_actions.chunk_*/{uuid}.meta_actions.json`
 
 ```json
 {
-  "video_uuid": "01d3588e-bca7-4a18-8e74-c6cfe9e996db.egomotion",
+  "video_uuid": "01d3588e-bca7-4a18-8e74-c6cfe9e996db",
   "num_frames": 200,
   "num_keyframes": 14,
   "keyframes": [
@@ -200,7 +200,7 @@ frames/
 ```
 
 **字段说明**：
-- `video_uuid`: 视频 UUID（带 .egomotion 后缀）
+- `video_uuid`: 视频 UUID
 - `num_frames`: 总帧数
 - `num_keyframes`: 关键帧数量
 - `keyframes`: 关键帧列表
@@ -293,8 +293,8 @@ LABELS_DIR=/path/to/labels
 - 示例：`01d3588e-bca7-4a18-8e74-c6cfe9e996db`
 
 ### Meta-Action 文件名
-- 格式：`{uuid}.egomotion.meta_actions.json`
-- 示例：`01d3588e-bca7-4a18-8e74-c6cfe9e996db.egomotion.meta_actions.json`
+- 格式：`{uuid}.meta_actions.json`
+- 示例：`01d3588e-bca7-4a18-8e74-c6cfe9e996db.meta_actions.json`
 
 ### CoC 标注文件名
 - 格式：`{uuid}.json`
