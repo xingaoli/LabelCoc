@@ -185,7 +185,7 @@ class MetaActionKeyframe:
         lat_action: Lateral action description (e.g., "Go straight")
         speed: Speed in m/s
         acceleration: Acceleration in m/s²
-        curvature: Path curvature
+        yaw_rate: Yaw rate in rad/s (rate of heading change)
     """
 
     frame_index: int
@@ -195,7 +195,7 @@ class MetaActionKeyframe:
     lat_action: str
     speed: float
     acceleration: float
-    curvature: float
+    yaw_rate: float
 
     def to_dict(self) -> dict:
         """Convert to dictionary for JSON serialization."""
@@ -207,12 +207,14 @@ class MetaActionKeyframe:
             "lat_action": self.lat_action,
             "speed": self.speed,
             "acceleration": self.acceleration,
-            "curvature": self.curvature,
+            "yaw_rate": self.yaw_rate,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "MetaActionKeyframe":
         """Create from dictionary."""
+        # Support both old 'curvature' field and new 'yaw_rate' field for backward compatibility
+        yaw_rate = data.get("yaw_rate", data.get("curvature", 0.0))
         return cls(
             frame_index=data["frame_index"],
             timestamp_us=data["timestamp_us"],
@@ -221,7 +223,7 @@ class MetaActionKeyframe:
             lat_action=data["lat_action"],
             speed=data["speed"],
             acceleration=data["acceleration"],
-            curvature=data["curvature"],
+            yaw_rate=yaw_rate,
         )
 
 
@@ -236,6 +238,7 @@ class MetaActionFile:
         keyframes: List of meta-action keyframes
         action_statistics: Statistics about actions (longitudinal, lateral, etc.)
         keyframe_indices: Indices of keyframes by type
+        smooth_data: Per-frame raw data (timestamp_sec, speed, acceleration, yaw_rate)
     """
 
     video_uuid: str
@@ -244,6 +247,12 @@ class MetaActionFile:
     keyframes: List[MetaActionKeyframe]
     action_statistics: dict
     keyframe_indices: dict
+    smooth_data: dict = None  # type: ignore
+
+    def __post_init__(self):
+        """Initialize smooth_data as empty dict if not provided."""
+        if self.smooth_data is None:
+            self.smooth_data = {}
 
     def get_keyframe(self, frame_index: int) -> Optional[MetaActionKeyframe]:
         """Get keyframe by frame index.
@@ -285,6 +294,31 @@ class MetaActionFile:
         # Update count
         self.num_keyframes = len(self.keyframes)
 
+    def get_raw_data_at_frame(self, frame_index: int) -> dict:
+        """Get per-frame raw data (speed, acceleration, yaw_rate, long_action, lat_action).
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            Dict with 'speed', 'acceleration', 'yaw_rate', 'long_action', 'lat_action' values, or None if not available
+        """
+        if not self.smooth_data:
+            return None
+
+        # Get the timestamp_sec at frame_index from smooth_data
+        timestamp_sec_list = self.smooth_data.get('timestamp_sec', [])
+        if frame_index >= len(timestamp_sec_list):
+            return None
+
+        return {
+            'speed': self.smooth_data.get('speed', [])[frame_index],
+            'acceleration': self.smooth_data.get('acceleration', [])[frame_index],
+            'yaw_rate': self.smooth_data.get('yaw_rate', [])[frame_index],
+            'long_action': self.smooth_data.get('long_action', [])[frame_index],
+            'lat_action': self.smooth_data.get('lat_action', [])[frame_index],
+        }
+
     def remove_keyframe(self, frame_index: int) -> bool:
         """Remove keyframe at frame index.
 
@@ -308,6 +342,7 @@ class MetaActionFile:
             "keyframes": [kf.to_dict() for kf in self.keyframes],
             "action_statistics": self.action_statistics,
             "keyframe_indices": self.keyframe_indices,
+            "smooth_data": self.smooth_data,
         }
 
     @classmethod
@@ -322,4 +357,5 @@ class MetaActionFile:
             keyframes=keyframes,
             action_statistics=data.get("action_statistics", {}),
             keyframe_indices=data.get("keyframe_indices", {}),
+            smooth_data=data.get("smooth_data", {}),
         )

@@ -128,6 +128,7 @@ class MetaActionManager:
             file_path = chunk_dir / filename
 
             # Create simplified dict without action_statistics and keyframe_indices
+            # but preserve smooth_data for per-frame raw data access
             data = {
                 "video_uuid": self.current_data.video_uuid,
                 "num_frames": self.current_data.num_frames,
@@ -135,6 +136,7 @@ class MetaActionManager:
                 "keyframes": [kf.to_dict() for kf in self.current_data.keyframes],
                 "action_statistics": {},
                 "keyframe_indices": {},
+                "smooth_data": self.current_data.smooth_data if self.current_data.smooth_data else {},
             }
 
             # Save to JSON
@@ -147,6 +149,19 @@ class MetaActionManager:
         except Exception as e:
             print(f"Error saving meta-action: {e}")
             return False
+
+    def get_raw_data_at_frame(self, frame_index: int) -> Optional[dict]:
+        """Get per-frame raw data (speed, acceleration, yaw_rate).
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            Dict with 'speed', 'acceleration', 'yaw_rate' values, or None if not available
+        """
+        if not self.current_data:
+            return None
+        return self.current_data.get_raw_data_at_frame(frame_index)
 
     def get_keyframe(self, frame_index: int) -> Optional[MetaActionKeyframe]:
         """Get keyframe at frame index.
@@ -182,7 +197,7 @@ class MetaActionManager:
         timestamp_us: int,
         speed: float,
         acceleration: float,
-        curvature: float,
+        yaw_rate: float,
         long_action: str = "",
         lat_action: str = ""
     ) -> MetaActionKeyframe:
@@ -193,7 +208,7 @@ class MetaActionManager:
             timestamp_us: Timestamp in microseconds
             speed: Speed in m/s
             acceleration: Acceleration in m/s²
-            curvature: Path curvature
+            yaw_rate: Yaw rate in rad/s
             long_action: Longitudinal action description (default empty)
             lat_action: Lateral action description (default empty)
 
@@ -213,7 +228,7 @@ class MetaActionManager:
             lat_action=lat_action,
             speed=speed,
             acceleration=acceleration,
-            curvature=curvature,
+            yaw_rate=yaw_rate,
         )
 
         self.current_data.add_keyframe(keyframe)

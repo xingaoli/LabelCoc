@@ -142,8 +142,7 @@ LabelCoc/
 ### 3. 车辆数据实时显示
 - **速度** (km/h) - 绿色折线
 - **加速度** (m/s²) - 橙色折线
-- **转向/曲率** - 蓝色折线
-- **油门** (%) - 红色折线
+- **偏航率** (rad/s) - 蓝色折线
 - **最近200帧** - 滚动显示
 
 ### 4. 视频列表
@@ -151,13 +150,13 @@ LabelCoc/
 - **UUID搜索** - 实时过滤
 
 ### 5. Meta-Action标注（默认）
-- **自动检测** - 实时显示纵向/横向动作分类
+- **实时显示** - 所有帧显示纵向/横向动作分类（从 smooth_data 读取）
 - **关键帧标注** - 一键添加当前帧为关键帧
 - **动作分类**：
   - 纵向：Gentle accelerate, Gentle decelerate, Maintain speed, Stop, Strong accelerate, Strong decelerate, Reverse
   - 横向：Go straight, Steer left, Steer right, Sharp steer left, Sharp steer right
 - **分层存储** - 编辑层（meta_actions_edit/）+ 原始层（meta_actions/）
-- **实时数据** - 从egomotion数据自动提取速度、加速度、曲率
+- **数据源** - smooth_data（预计算，包含每帧的速度、加速度、偏航率和动作类别）
 
 ### 6. CoC文本标注（备选）
 - **行为推理描述** - 自由文本输入

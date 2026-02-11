@@ -212,7 +212,7 @@ class MainWindow(QMainWindow):
             # Load videos in list
             self.video_list.load_videos(videos)
 
-            # Create egomotion manager
+            # Create egomotion manager (for trajectory projection and other features)
             self.egomotion_manager = EgomotionManager(dataset_path)
 
             self.status_bar.showMessage(f"Loaded {len(videos)} videos from {len(self.video_managers)} cameras")
@@ -252,17 +252,37 @@ class MainWindow(QMainWindow):
             # Load videos only for cameras in current layout
             self._load_videos_for_current_layout()
 
-            # Load egomotion data and preload all vehicle telemetry
+            # Load egomotion data for trajectory projection and other features
             if self.egomotion_manager:
                 self.egomotion_manager.load_egomotion(video.uuid)
-                # Load all data into vehicle panel for efficient seeking
-                all_data = self.egomotion_manager.get_all_data()
+
+            # Load meta-action data and extract smooth_data for vehicle panel
+            if self.meta_action_manager.load(video.uuid):
+                # Load smooth_data into vehicle panel for real-time display
+                smooth_data = self.meta_action_manager.current_data.smooth_data
+                if smooth_data:
+                    self.vehicle_data_panel.load_data(smooth_data)
+                else:
+                    # Fallback to egomotion data if smooth_data not available
+                    all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
+                    if all_data is not None:
+                        self.vehicle_data_panel.load_data(all_data)
+                    else:
+                        self.vehicle_data_panel.clear_data()
+
+                # Load keyframes into annotation panel
+                self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+                # If currently in meta-action mode, update the UI for current frame
+                if self.current_annotation_type == AnnotationType.META_ACTION:
+                    self._update_meta_action_ui_for_current_frame()
+            else:
+                # No meta-action data, use egomotion for vehicle panel
+                all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
                 if all_data is not None:
                     self.vehicle_data_panel.load_data(all_data)
                 else:
                     self.vehicle_data_panel.clear_data()
-            else:
-                self.vehicle_data_panel.clear_data()
+                self.annotation_panel.clear_keyframes()
 
             # Load videos in player (pass clip_id for trajectory projection)
             self.multi_camera_player.load_videos(video.uuid, clip_id=video.uuid)
@@ -275,15 +295,6 @@ class MainWindow(QMainWindow):
 
             # Load annotations into panel
             self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
-
-            # Load meta-action data
-            if self.meta_action_manager.load(video.uuid):
-                self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
-                # If currently in meta-action mode, update the UI for current frame
-                if self.current_annotation_type == AnnotationType.META_ACTION:
-                    self._update_meta_action_ui_for_current_frame()
-            else:
-                self.annotation_panel.clear_keyframes()
 
             self.status_bar.showMessage(f"Loaded: {video.camera_name} - {video.uuid[:8]}")
 
@@ -349,42 +360,28 @@ class MainWindow(QMainWindow):
         self.annotation_panel.set_current_frame(frame_number, timestamp)
 
         # Update vehicle data display to current frame
-        if self.egomotion_manager and self.egomotion_manager.is_loaded():
-            self.vehicle_data_panel.set_frame(frame_number)
+        self.vehicle_data_panel.set_frame(frame_number)
 
-            # If in meta-action mode, also update vehicle data for annotation panel
-            if self.current_annotation_type == AnnotationType.META_ACTION:
-                self._update_meta_action_ui_for_current_frame()
+        # If in meta-action mode, also update vehicle data for annotation panel
+        if self.current_annotation_type == AnnotationType.META_ACTION:
+            self._update_meta_action_ui_for_current_frame()
 
     def _update_meta_action_ui_for_current_frame(self):
         """Update meta-action UI for the current frame."""
         frame_number = self.multi_camera_player.get_current_frame_number()
 
-        if self.egomotion_manager and self.egomotion_manager.is_loaded():
-            egomotion_data = self.egomotion_manager.get_data_at_frame(frame_number)
-            if egomotion_data:
-                # Calculate speed from velocity components
-                import math
-                vx = egomotion_data.get('vx', 0.0)
-                vy = egomotion_data.get('vy', 0.0)
-                vz = egomotion_data.get('vz', 0.0)
-                speed = math.sqrt(vx**2 + vy**2 + vz**2)
-
-                # Get acceleration (use ax as longitudinal acceleration)
-                ax = egomotion_data.get('ax', 0.0)
-                ay = egomotion_data.get('ay', 0.0)
-                az = egomotion_data.get('az', 0.0)
-                acceleration = ax  # Use forward acceleration directly
-
-                # Get curvature
-                curvature = egomotion_data.get('curvature', 0.0)
-
-                # Detect meta-actions
-                from utils.meta_action_detector import detect_meta_actions
-                long_action, lat_action = detect_meta_actions(vx, vy, ax, curvature)
+        if self.meta_action_manager.is_loaded():
+            # Get raw data from smooth_data in meta-action file
+            raw_data = self.meta_action_manager.get_raw_data_at_frame(frame_number)
+            if raw_data:
+                speed = raw_data['speed']
+                acceleration = raw_data['acceleration']
+                yaw_rate = raw_data['yaw_rate']
+                long_action = raw_data['long_action']
+                lat_action = raw_data['lat_action']
 
                 self.annotation_panel.set_vehicle_data(
-                    speed, acceleration, curvature, long_action, lat_action
+                    speed, acceleration, yaw_rate, long_action, lat_action
                 )
 
     @Slot(int, float, str)
@@ -448,7 +445,7 @@ class MainWindow(QMainWindow):
 
     @Slot(int, int, float, float, float, str, str)
     def _on_meta_action_add_keyframe(self, frame_index: int, timestamp_us: int, speed: float,
-                                     acceleration: float, curvature: float, long_action: str, lat_action: str):
+                                     acceleration: float, yaw_rate: float, long_action: str, lat_action: str):
         """Handle meta-action keyframe addition.
 
         Args:
@@ -456,7 +453,7 @@ class MainWindow(QMainWindow):
             timestamp_us: Timestamp in microseconds
             speed: Speed in m/s
             acceleration: Acceleration in m/s²
-            curvature: Path curvature
+            yaw_rate: Yaw rate in rad/s
             long_action: Longitudinal action label
             lat_action: Lateral action label
         """
@@ -464,7 +461,7 @@ class MainWindow(QMainWindow):
             return
 
         self.meta_action_manager.add_keyframe(
-            frame_index, timestamp_us, speed, acceleration, curvature,
+            frame_index, timestamp_us, speed, acceleration, yaw_rate,
             long_action, lat_action
         )
         self.meta_action_manager.save()

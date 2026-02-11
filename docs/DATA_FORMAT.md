@@ -154,7 +154,7 @@ frames/
       "lat_action": "Go straight",
       "speed": 6.764,
       "acceleration": 1.184,
-      "curvature": -0.001122
+      "yaw_rate": -0.0122
     },
     {
       "frame_index": 13,
@@ -164,7 +164,7 @@ frames/
       "lat_action": "Go straight",
       "speed": 8.231,
       "acceleration": 0.823,
-      "curvature": -0.000856
+      "yaw_rate": -0.0098
     },
     {
       "frame_index": 50,
@@ -174,7 +174,7 @@ frames/
       "lat_action": "Steer left",
       "speed": 11.628,
       "acceleration": -0.503,
-      "curvature": 0.003421
+      "yaw_rate": 0.0487
     }
   ],
   "action_statistics": {
@@ -195,6 +195,14 @@ frames/
     "longitudinal": [0, 13, 26, 50, 78, 100, 130, 156, 180],
     "lateral": [0, 50, 78, 100],
     "combined": [0, 13, 26, 50, 78, 100, 130, 156, 180]
+  },
+  "smooth_data": {
+    "timestamp_sec": [0.0, 0.1, 0.2, ...],
+    "speed": [6.764, 6.812, 6.851, ...],
+    "acceleration": [1.184, 1.102, 1.023, ...],
+    "yaw_rate": [-0.0122, -0.0118, -0.0115, ...],
+    "long_action": ["Maintain speed", "Maintain speed", "Maintain speed", ...],
+    "lat_action": ["Go straight", "Go straight", "Go straight", ...]
   }
 }
 ```
@@ -211,9 +219,16 @@ frames/
   - `lat_action`: 横向动作标签
   - `speed`: 速度（米/秒）
   - `acceleration`: 加速度（米/秒²）
-  - `curvature`: 曲率（1/米）
+  - `yaw_rate`: 偏航率（弧度/秒）
 - `action_statistics`: 动作统计（编辑层为空对象）
 - `keyframe_indices`: 关键帧索引（编辑层为空对象）
+- `smooth_data`: **每帧完整数据**（用于实时显示，无需计算）
+  - `timestamp_sec`: 时间戳列表（秒）
+  - `speed`: 速度列表（米/秒）
+  - `acceleration`: 加速度列表（米/秒²）
+  - `yaw_rate`: 偏航率列表（弧度/秒）
+  - `long_action`: 纵向动作标签列表（所有帧）
+  - `lat_action`: 横向动作标签列表（所有帧）
 
 **动作分类**：
 
@@ -249,6 +264,26 @@ frames/
 - 只保留关键帧信息
 - `action_statistics` 和 `keyframe_indices` 为空对象 `{}`
 - 不包含统计数据，简化存储
+
+### smooth_data 字段说明
+
+**用途**：`smooth_data` 包含所有帧的完整数据，用于实时显示，无需从 egomotion 计算。
+
+**数据来源**：由 `datasets_official_code/3_meta_action_annotation.py` 生成，通过以下流程：
+1. 从 egomotion parquet 读取原始数据（vx, vy, ax, curvature 等）
+2. 计算平滑后的速度、加速度、偏航率
+3. 检测每帧的纵向/横向动作类别
+4. 将所有帧数据保存到 `smooth_data`
+
+**优势**：
+- **实时性**：无需等待检测，直接从 JSON 读取当前帧动作
+- **一致性**：使用与关键帧相同的检测逻辑和阈值
+- **简化**：UI 代码不需要维护检测逻辑，只需读取数据
+
+**UI 使用**：
+- `VehicleDataPanel`: 显示 speed, acceleration, yaw_rate 折线图
+- `AnnotationPanel`: 显示当前帧的 long_action, lat_action
+- 轨迹投影: 仍使用原始 egomotion 数据（高精度需求）
 
 ## 相机标定数据格式
 

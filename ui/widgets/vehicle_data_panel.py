@@ -19,7 +19,7 @@ class VehicleDataPanel(QWidget):
         # Preprocessed data storage (all frames)
         self.all_speed_data = None
         self.all_acceleration_data = None
-        self.all_steering_data = None
+        self.all_yaw_rate_data = None
 
         self.current_frame_number = 0
         self.total_frames = 0
@@ -58,11 +58,11 @@ class VehicleDataPanel(QWidget):
             color="#FF9800",  # Orange
         )
 
-        # 3. Steering plot
-        self.steer_plot = self._create_plot(
+        # 3. Yaw Rate plot
+        self.yaw_rate_plot = self._create_plot(
             h_layout,
-            "Steer",
-            (-0.01, 0.01),  # curvature range
+            "Yaw Rate",
+            (-0.5, 0.5),  # yaw_rate range in rad/s
             color="#2196F3",  # Blue
         )
 
@@ -118,32 +118,51 @@ class VehicleDataPanel(QWidget):
 
         return plot_widget
 
-    def load_data(self, egomotion_df: pd.DataFrame):
-        """Load and preprocess all egomotion data.
-
-        Note: Corrected egomotion data is time-aligned with image frames (10Hz),
-        so DataFrame row index directly corresponds to frame number.
+    def load_data(self, data_source):
+        """Load and preprocess all data from either smooth_data dict or egomotion DataFrame.
 
         Args:
-            egomotion_df: DataFrame with all egomotion data
+            data_source: Either smooth_data dict with 'speed', 'acceleration', 'yaw_rate' lists
+                       or pandas DataFrame with egomotion columns
         """
-        if egomotion_df is None or len(egomotion_df) == 0:
+        if data_source is None:
             self.clear_data()
             return
 
-        self.total_frames = len(egomotion_df)
+        # Detect data type and process accordingly
+        if isinstance(data_source, dict):
+            # smooth_data from meta-action JSON
+            smooth_data = data_source
+            if not smooth_data:
+                self.clear_data()
+                return
 
-        # Precompute all values
-        # Speed: only x and y components (horizontal velocity), ignoring z (vertical)
-        vx = egomotion_df['vx'].values
-        vy = egomotion_df['vy'].values
-        self.all_speed_data = np.sqrt(vx**2 + vy**2)
+            self.total_frames = len(smooth_data.get('speed', []))
+            self.all_speed_data = np.array(smooth_data.get('speed', []))
+            self.all_acceleration_data = np.array(smooth_data.get('acceleration', []))
+            self.all_yaw_rate_data = np.array(smooth_data.get('yaw_rate', []))
 
-        # Acceleration: only ax (longitudinal acceleration)
-        self.all_acceleration_data = egomotion_df['ax'].values
+        else:
+            # egomotion DataFrame (for trajectory projection and other features)
+            import pandas as pd
+            df = data_source
+            if len(df) == 0:
+                self.clear_data()
+                return
 
-        # Steering: curvature (unchanged)
-        self.all_steering_data = egomotion_df['curvature'].values
+            self.total_frames = len(df)
+
+            # Precompute all values
+            # Speed: only x and y components (horizontal velocity), ignoring z (vertical)
+            vx = df['vx'].values
+            vy = df['vy'].values
+            self.all_speed_data = np.sqrt(vx**2 + vy**2)
+
+            # Acceleration: only ax (longitudinal acceleration)
+            self.all_acceleration_data = df['ax'].values
+
+            # Yaw rate: use curvature as fallback for egomotion data
+            self.all_yaw_rate_data = df['curvature'].values
 
         # Reset to frame 0
         self.current_frame_number = 0
@@ -178,7 +197,7 @@ class VehicleDataPanel(QWidget):
         # Extract data slices
         speed_array = self.all_speed_data[start_frame:end_frame]
         accel_array = self.all_acceleration_data[start_frame:end_frame]
-        steer_array = self.all_steering_data[start_frame:end_frame]
+        yaw_rate_array = self.all_yaw_rate_data[start_frame:end_frame]
 
         # Update plots
         self.speed_plot.setXRange(x_range[0], x_range[1], padding=0)
@@ -187,14 +206,14 @@ class VehicleDataPanel(QWidget):
         self.accel_plot.setXRange(x_range[0], x_range[1], padding=0)
         self.accel_plot.curve.setData(x_data, accel_array)
 
-        self.steer_plot.setXRange(x_range[0], x_range[1], padding=0)
-        self.steer_plot.curve.setData(x_data, steer_array)
+        self.yaw_rate_plot.setXRange(x_range[0], x_range[1], padding=0)
+        self.yaw_rate_plot.curve.setData(x_data, yaw_rate_array)
 
     def clear_data(self):
         """Clear all data displays."""
         self.all_speed_data = None
         self.all_acceleration_data = None
-        self.all_steering_data = None
+        self.all_yaw_rate_data = None
         self.current_frame_number = 0
         self.total_frames = 0
         self.current_data = None
@@ -202,4 +221,4 @@ class VehicleDataPanel(QWidget):
         # Clear plots
         self.speed_plot.curve.setData([], [])
         self.accel_plot.curve.setData([], [])
-        self.steer_plot.curve.setData([], [])
+        self.yaw_rate_plot.curve.setData([], [])

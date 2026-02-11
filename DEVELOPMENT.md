@@ -1,5 +1,63 @@
 # 项目开发日志
 
+## 2026-02-11 Meta-Action 数据格式优化
+
+### 今日完成
+
+#### ✅ 使用 smooth_data 替代实时计算
+
+**问题**：
+- 之前需要从 egomotion 实时计算每帧的动作类别
+- UI 代码耦合了检测逻辑（`meta_action_detector.py`）
+- curvature 作为横转向度量不够准确
+
+**解决方案**：
+- 修改生成脚本 `3_meta_action_annotation.py`，在 `smooth_data` 中包含每帧的动作类别
+- 使用 `yaw_rate`（偏航率）替代 `curvature`（曲率）作为横向度量
+- UI 直接从 JSON 读取数据，无需计算
+
+**技术改动**：
+
+1. **数据模型更新** (`models/annotation.py`)
+   - `MetaActionKeyframe.curvature` → `yaw_rate` (弧度/秒）
+   - `MetaActionFile` 添加 `smooth_data` 字段
+   - 添加 `get_raw_data_at_frame()` 方法获取每帧数据
+
+2. **MetaActionManager 更新** (`core/meta_action_manager.py`)
+   - `add_keyframe()` 参数：curvature → yaw_rate
+   - 添加 `get_raw_data_at_frame()` 方法
+
+3. **UI 组件更新**
+   - `AnnotationPanel`: "Curvature" → "Yaw Rate (rad/s)"
+   - `VehicleDataPanel`: "Steer" → "Yaw Rate"，范围 `(-0.01, 0.01)` → `(-0.5, 0.5)`
+   - 支持两种数据源：smooth_data (dict) 和 egomotion (DataFrame)
+
+4. **MainWindow 更新** (`ui/main_window.py`)
+   - 保留 `egomotion_manager`（轨迹投影需要原始数据）
+   - `_update_meta_action_ui_for_current_frame()` 使用 `smooth_data` 直接读取动作
+   - 移除实时检测逻辑
+
+5. **生成脚本更新** (`datasets_official_code/3_meta_action_annotation.py`)
+   - `smooth_data` 添加 `long_action` 和 `lat_action` 列表
+
+**数据流变化**：
+
+```
+之前: Egomotion → 实时计算 → 显示
+现在: smooth_data → 直接读取 → 显示
+```
+
+**收益**：
+- **性能提升**: 无需实时计算，直接从 JSON 读取
+- **代码简化**: UI 不再依赖检测器
+- **数据一致**: 使用与关键帧相同的动作标注
+
+**向后兼容**：
+- `MetaActionKeyframe.from_dict()` 支持旧的 `curvature` 字段
+- `VehicleDataPanel.load_data()` 自动检测数据类型
+
+---
+
 ## 2026-02-10 Meta-Action 标注功能实现
 
 ### 今日完成
