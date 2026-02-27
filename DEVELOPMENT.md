@@ -82,13 +82,7 @@
    - 按chunk组织文件：`meta_actions_edit/{chunk_name}/{uuid}.egomotion.meta_actions.json`
    - 保护原始数据：编辑层不修改原始文件
 
-2. **新增 MetaActionDetector** (`utils/meta_action_detector.py`)
-   - 实时检测纵向动作（基于加速度、速度）
-   - 实时检测横向动作（基于曲率）
-   - 提取自官方代码 `datasets_official_code/physical_ai_av_datasets_src/3_meta_action_annotation.py`
-   - 单帧检测函数，无需平滑处理
-
-3. **更新 AnnotationPanel** (`ui/widgets/annotation_panel.py`)
+2. **更新 AnnotationPanel** (`ui/widgets/annotation_panel.py`)
    - 双模式支持：CoC 文本标注 / Meta-Action 关键帧标注
    - 模式切换下拉框
    - Meta-Action 模式：
@@ -109,11 +103,9 @@
 
 **数据流**：
 ```
-用户操作 → 帧变化 → EgomotionManager.get_data_at_frame()
+用户操作 → 帧变化 → MetaActionFile.get_raw_data_at_frame()
     ↓
-MetaActionDetector.detect_meta_actions(vx, vy, ax, curvature)
-    ↓
-显示 long_action, lat_action, speed, acceleration, curvature
+显示 long_action, lat_action, speed, acceleration, yaw_rate
     ↓
 用户点击 "Add as Keyframe"
     ↓

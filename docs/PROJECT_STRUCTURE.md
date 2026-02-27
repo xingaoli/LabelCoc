@@ -33,7 +33,6 @@ LabelCoc/
 ├── utils/                           # 工具函数
 │   ├── __init__.py
 │   ├── trajectory_projection.py     # 轨迹投影计算
-│   ├── meta_action_detector.py      # Meta-Action检测逻辑
 │   ├── camera/                      # 相机模型
 │   │   ├── __init__.py
 │   │   ├── base.py                  # 相机基类
@@ -228,12 +227,6 @@ class Video:
 - 时间插值获取未来轨迹位姿
 - FTheta鱼眼相机模型投影
 
-#### meta_action_detector.py
-- 实时Meta-Action检测
-- 纵向动作分类（加速度、速度判断）
-- 横向动作分类（曲率判断）
-- 单帧检测函数
-
 #### camera/
 **base.py**
 - 相机抽象基类
@@ -265,8 +258,7 @@ main.py
         │     │     └─> models/annotation.py
         │     │
         │     └─> core/meta_action_manager.py
-        │           ├─> models/annotation.py
-        │           └─> utils/meta_action_detector.py
+        │           └─> models/annotation.py
         │
         ├─> ui/widgets/vehicle_data_panel.py
         │     └─> core/egomotion_manager.py
@@ -303,9 +295,7 @@ main.py
     ↓
 切换到 Meta-Action 模式
     ↓
-帧变化 → EgomotionManager.get_data_at_frame()
-    ↓
-MetaActionDetector.detect_meta_actions()
+帧变化 → MetaActionFile.get_raw_data_at_frame()
     ↓
 显示检测到的动作 (long_action, lat_action)
     ↓
@@ -333,6 +323,6 @@ MetaActionManager.load(video_uuid)
 2. **校正后的egomotion数据**：已与相机帧对齐，无需时间戳插值
 3. **环境变量配置**：灵活的数据集路径配置（DATA_ROOT, LABELS_DIR）
 4. **Meta-Action分层存储**：原始层（只读）+ 编辑层（用户修改），保护原始数据
-5. **实时动作检测**：每帧实时计算纵向/横向动作，用户只需确认关键帧
+5. **使用预计算的smooth_data**：动作标签已在数据生成时计算好，UI直接读取
 6. **轨迹投影**：基于FTheta相机模型的未来轨迹可视化
 7. **Chunk文件组织**：按chunk分组组织文件，便于大规模数据管理
