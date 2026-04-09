@@ -185,7 +185,7 @@ class MetaActionKeyframe:
         lat_action: Lateral action description (e.g., "Go straight")
         speed: Speed in m/s
         acceleration: Acceleration in m/s²
-        yaw_rate: Yaw rate in rad/s (rate of heading change)
+        curvature: Path curvature in 1/m
     """
 
     frame_index: int
@@ -195,7 +195,7 @@ class MetaActionKeyframe:
     lat_action: str
     speed: float
     acceleration: float
-    yaw_rate: float
+    curvature: float
 
     def to_dict(self) -> dict:
         """Convert to dictionary for JSON serialization."""
@@ -207,14 +207,14 @@ class MetaActionKeyframe:
             "lat_action": self.lat_action,
             "speed": self.speed,
             "acceleration": self.acceleration,
-            "yaw_rate": self.yaw_rate,
+            "curvature": self.curvature,
         }
 
     @classmethod
     def from_dict(cls, data: dict) -> "MetaActionKeyframe":
         """Create from dictionary."""
-        # Support both old 'curvature' field and new 'yaw_rate' field for backward compatibility
-        yaw_rate = data.get("yaw_rate", data.get("curvature", 0.0))
+        # Support both old 'yaw_rate' field and new 'curvature' field for backward compatibility
+        curvature = data.get("curvature", data.get("yaw_rate", 0.0))
         return cls(
             frame_index=data["frame_index"],
             timestamp_us=data["timestamp_us"],
@@ -223,7 +223,7 @@ class MetaActionKeyframe:
             lat_action=data["lat_action"],
             speed=data["speed"],
             acceleration=data["acceleration"],
-            yaw_rate=yaw_rate,
+            curvature=curvature,
         )
 
 
@@ -295,13 +295,13 @@ class MetaActionFile:
         self.num_keyframes = len(self.keyframes)
 
     def get_raw_data_at_frame(self, frame_index: int) -> dict:
-        """Get per-frame raw data (speed, acceleration, yaw_rate, long_action, lat_action).
+        """Get per-frame raw data (speed, acceleration, curvature, long_action, lat_action).
 
         Args:
             frame_index: Frame index
 
         Returns:
-            Dict with 'speed', 'acceleration', 'yaw_rate', 'long_action', 'lat_action' values, or None if not available
+            Dict with 'speed', 'acceleration', 'curvature', 'long_action', 'lat_action' values, or None if not available
         """
         if not self.smooth_data:
             return None
@@ -311,10 +311,13 @@ class MetaActionFile:
         if frame_index >= len(timestamp_sec_list):
             return None
 
+        # Support both old 'yaw_rate' and new 'curvature' in smooth_data
+        curvature_list = self.smooth_data.get('curvature', self.smooth_data.get('yaw_rate', []))
+
         return {
             'speed': self.smooth_data.get('speed', [])[frame_index],
             'acceleration': self.smooth_data.get('acceleration', [])[frame_index],
-            'yaw_rate': self.smooth_data.get('yaw_rate', [])[frame_index],
+            'curvature': curvature_list[frame_index] if frame_index < len(curvature_list) else 0.0,
             'long_action': self.smooth_data.get('long_action', [])[frame_index],
             'lat_action': self.smooth_data.get('lat_action', [])[frame_index],
         }

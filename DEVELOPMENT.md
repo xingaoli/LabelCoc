@@ -1,5 +1,28 @@
 # 项目开发日志
 
+## 2026-04-09 Meta-Action 关键帧添加修复
+
+### 变更动机
+当视频没有对应的 meta-action 注释文件时，用户点击 "Add Keyframe" 会返回而不做任何操作（而不是创建新文件）。
+
+### 完成内容
+
+- **MetaActionManager.create_new()** — 新增方法，为视频创建空的 meta-action 文件
+  - 自动设置正确的 `current_chunk` 格式（`meta_actions.chunk_XXXX`）
+  - 初始化空的 keyframes、action_statistics、keyframe_indices、smooth_data
+  - 默认 num_frames=201（10Hz × 20.1秒）
+- **MainWindow._on_meta_action_add_keyframe** — 修改为在未加载时先创建新文件
+- **类型注解修复** — `MetaActionManager.__init__` 参数改为 `Optional[str]`
+
+### 文件变更
+
+| 文件 | 操作 |
+|------|------|
+| `core/meta_action_manager.py` | 新增 `create_new()` 方法，修复类型注解 |
+| `ui/main_window.py` | 修改 `_on_meta_action_add_keyframe` |
+
+---
+
 ## 2026-04-09 按需视频解码 + 前视切换重构
 
 ### 变更动机

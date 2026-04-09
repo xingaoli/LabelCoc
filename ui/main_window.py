@@ -240,15 +240,16 @@ class MainWindow(QMainWindow):
             # Load videos in list
             self.video_list.load_videos(videos)
 
-            # Create egomotion manager pointing to cache
+            # Create egomotion manager pointing to cache (extracted data)
             self.egomotion_manager = EgomotionManager(
                 dataset_path, egomotion_dir_override=str(cache_egomotion_dir)
             )
 
-            # Create annotation and meta-action managers pointing to cache labels
-            cache_labels_dir = self.cache_root / "labels"
-            self.annotation_manager = AnnotationManager(labels_dir=str(cache_labels_dir / "coc"))
-            self.meta_action_manager = MetaActionManager(labels_dir=str(cache_labels_dir))
+            # Create annotation and meta-action managers pointing to original dataset labels
+            # (annotations are NOT extracted, they remain in the original dataset)
+            original_labels_dir = self.data_root / "labels"
+            self.annotation_manager = AnnotationManager(labels_dir=str(original_labels_dir / "coc"))
+            self.meta_action_manager = MetaActionManager(labels_dir=str(original_labels_dir))
 
             available_chunks = self.dataset_scanner.get_available_chunks()
             self.status_bar.showMessage(
@@ -324,7 +325,7 @@ class MainWindow(QMainWindow):
 
         # Start
         self._extraction_thread.start()
-        self._extraction_dialog.exec()
+        self._extraction_dialog.show()
 
     @Slot(bool, str)
     def _on_extraction_finished(self, success: bool, message: str):
@@ -334,11 +335,13 @@ class MainWindow(QMainWindow):
             success: Whether extraction succeeded
             message: Status message
         """
+        # Close dialog first before cleanup (cleanup sets dialog to None)
+        if self._extraction_dialog:
+            self._extraction_dialog.close()
+            self._extraction_dialog = None
+
         self._cleanup_extraction()
         self.video_list.setEnabled(True)
-
-        if self._extraction_dialog:
-            self._extraction_dialog.accept()
 
         if success:
             if self.current_video:
@@ -358,11 +361,13 @@ class MainWindow(QMainWindow):
         Args:
             message: Error message
         """
+        # Save dialog ref before cleanup (cleanup sets it to None)
+        dialog = self._extraction_dialog
         self._cleanup_extraction()
         self.video_list.setEnabled(True)
 
-        if self._extraction_dialog:
-            self._extraction_dialog.show_error(message)
+        if dialog:
+            dialog.show_error(message)
 
         # If this was a layout-triggered extraction, revert combo to Wide Front
         if self.current_video:
@@ -416,28 +421,21 @@ class MainWindow(QMainWindow):
         if self.egomotion_manager:
             self.egomotion_manager.load_egomotion(uuid)
 
-        # Load meta-action data and extract smooth_data for vehicle panel
-        if self.meta_action_manager.load(uuid):
-            smooth_data = self.meta_action_manager.current_data.smooth_data
-            if smooth_data:
-                self.vehicle_data_panel.load_data(smooth_data)
-            else:
-                all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
-                if all_data is not None:
-                    self.vehicle_data_panel.load_data(all_data)
-                else:
-                    self.vehicle_data_panel.clear_data()
-
-            self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
-            if self.current_annotation_type == AnnotationType.META_ACTION:
-                self._update_meta_action_ui_for_current_frame()
+        # Load vehicle data panel — always from egomotion
+        all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
+        if all_data is not None:
+            self.vehicle_data_panel.load_data(all_data)
         else:
-            all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
-            if all_data is not None:
-                self.vehicle_data_panel.load_data(all_data)
-            else:
-                self.vehicle_data_panel.clear_data()
+            self.vehicle_data_panel.clear_data()
+
+        # Load meta-action keyframes (if any)
+        if self.meta_action_manager.load(uuid):
+            self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+        else:
             self.annotation_panel.clear_keyframes()
+
+        if self.current_annotation_type == AnnotationType.META_ACTION:
+            self._update_meta_action_ui_for_current_frame()
 
         # Load videos in player
         self.multi_camera_player.load_videos(uuid, clip_id=uuid)
@@ -581,17 +579,26 @@ class MainWindow(QMainWindow):
         """Update meta-action UI for the current frame."""
         frame_number = self.multi_camera_player.get_current_frame_number()
 
-        if self.meta_action_manager.is_loaded():
-            raw_data = self.meta_action_manager.get_raw_data_at_frame(frame_number)
-            if raw_data:
-                speed = raw_data['speed']
-                acceleration = raw_data['acceleration']
-                yaw_rate = raw_data['yaw_rate']
-                long_action = raw_data['long_action']
-                lat_action = raw_data['lat_action']
+        # Always get numeric data from egomotion
+        if self.egomotion_manager and self.egomotion_manager.is_loaded():
+            ego_data = self.egomotion_manager.get_data_at_frame(frame_number)
+            if ego_data:
+                import numpy as np
+                speed = float(np.sqrt(ego_data['vx']**2 + ego_data['vy']**2))
+                acceleration = float(ego_data['ax'])
+                curvature = float(ego_data['curvature'])
+
+                # Get action labels from meta-action smooth_data if available
+                long_action = None
+                lat_action = None
+                if self.meta_action_manager.is_loaded():
+                    raw_data = self.meta_action_manager.get_raw_data_at_frame(frame_number)
+                    if raw_data:
+                        long_action = raw_data.get('long_action')
+                        lat_action = raw_data.get('lat_action')
 
                 self.annotation_panel.set_vehicle_data(
-                    speed, acceleration, yaw_rate, long_action, lat_action
+                    speed, acceleration, curvature, long_action, lat_action
                 )
 
     @Slot(int, float, str)
@@ -654,13 +661,21 @@ class MainWindow(QMainWindow):
 
     @Slot(int, int, float, float, float, str, str)
     def _on_meta_action_add_keyframe(self, frame_index: int, timestamp_us: int, speed: float,
-                                     acceleration: float, yaw_rate: float, long_action: str, lat_action: str):
+                                     acceleration: float, curvature: float, long_action: str, lat_action: str):
         """Handle meta-action keyframe addition."""
+        # If no meta-action file is loaded, create a new one
         if not self.meta_action_manager.is_loaded():
-            return
+            if self.current_video:
+                self.meta_action_manager.create_new(
+                    video_uuid=self.current_video_uuid,
+                    chunk_id=self.current_video.chunk_id,
+                    num_frames=201,  # 10Hz * 20.1 seconds
+                )
+            else:
+                return
 
         self.meta_action_manager.add_keyframe(
-            frame_index, timestamp_us, speed, acceleration, yaw_rate,
+            frame_index, timestamp_us, speed, acceleration, curvature,
             long_action, lat_action
         )
         self.meta_action_manager.save()

@@ -36,7 +36,7 @@ class AnnotationPanel(QWidget):
     annotation_type_changed = Signal(str)  # annotation_type
 
     # Meta-action signals
-    meta_action_add_keyframe = Signal(int, int, float, float, float, str, str)  # frame, timestamp_us, speed, accel, yaw_rate, long_action, lat_action
+    meta_action_add_keyframe = Signal(int, int, float, float, float, str, str)  # frame, timestamp_us, speed, accel, curvature, long_action, lat_action
     meta_action_remove_keyframe = Signal(int)  # frame_index
 
     def __init__(self, parent=None):
@@ -140,9 +140,9 @@ class AnnotationPanel(QWidget):
         self.acceleration_label = QLabel("-")
         keyframe_layout.addRow("Acceleration (m/s²):", self.acceleration_label)
 
-        # Yaw Rate display
-        self.yaw_rate_label = QLabel("-")
-        keyframe_layout.addRow("Yaw Rate (rad/s):", self.yaw_rate_label)
+        # Curvature display
+        self.curvature_label = QLabel("-")
+        keyframe_layout.addRow("Curvature (1/m):", self.curvature_label)
 
         # Buttons
         button_layout = QVBoxLayout()
@@ -264,21 +264,21 @@ class AnnotationPanel(QWidget):
 
         self.jump_to_frame.emit(frame_num)
 
-    def set_vehicle_data(self, speed: float, acceleration: float, yaw_rate: float,
+    def set_vehicle_data(self, speed: float, acceleration: float, curvature: float,
                         long_action: str = None, lat_action: str = None):
         """Set current vehicle data for meta-action annotation.
 
         Args:
             speed: Speed in m/s
             acceleration: Acceleration in m/s²
-            yaw_rate: Yaw rate in rad/s
+            curvature: Path curvature in 1/m
             long_action: Detected longitudinal action (optional)
             lat_action: Detected lateral action (optional)
         """
         self.current_vehicle_data = {
             'speed': speed,
             'acceleration': acceleration,
-            'yaw_rate': yaw_rate,
+            'curvature': curvature,
             'long_action': long_action,
             'lat_action': lat_action,
         }
@@ -333,7 +333,7 @@ class AnnotationPanel(QWidget):
             self.lat_action_label.setText(self.current_keyframe.lat_action or "-")
             self.speed_label.setText(f"{self.current_keyframe.speed:.3f}")
             self.acceleration_label.setText(f"{self.current_keyframe.acceleration:.3f}")
-            self.yaw_rate_label.setText(f"{self.current_keyframe.yaw_rate:.6f}")
+            self.curvature_label.setText(f"{self.current_keyframe.curvature:.6f}")
 
             # Show remove button, hide add button
             self.add_keyframe_btn.setVisible(False)
@@ -345,13 +345,13 @@ class AnnotationPanel(QWidget):
             if self.current_vehicle_data:
                 self.speed_label.setText(f"{self.current_vehicle_data['speed']:.3f}")
                 self.acceleration_label.setText(f"{self.current_vehicle_data['acceleration']:.3f}")
-                self.yaw_rate_label.setText(f"{self.current_vehicle_data['yaw_rate']:.6f}")
+                self.curvature_label.setText(f"{self.current_vehicle_data['curvature']:.6f}")
                 self.long_action_label.setText(self.current_vehicle_data.get('long_action', '-'))
                 self.lat_action_label.setText(self.current_vehicle_data.get('lat_action', '-'))
             else:
                 self.speed_label.setText("-")
                 self.acceleration_label.setText("-")
-                self.yaw_rate_label.setText("-")
+                self.curvature_label.setText("-")
                 self.long_action_label.setText("-")
                 self.lat_action_label.setText("-")
 
@@ -384,7 +384,7 @@ class AnnotationPanel(QWidget):
             timestamp_us,
             self.current_vehicle_data['speed'],
             self.current_vehicle_data['acceleration'],
-            self.current_vehicle_data['yaw_rate'],
+            self.current_vehicle_data['curvature'],
             long_action,
             lat_action,
         )

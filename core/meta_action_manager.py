@@ -10,7 +10,7 @@ from models.annotation import MetaActionFile, MetaActionKeyframe
 class MetaActionManager:
     """Manages meta-action annotation file operations with layered storage."""
 
-    def __init__(self, labels_dir: str = None):
+    def __init__(self, labels_dir: Optional[str] = None):
         """Initialize meta-action manager.
 
         Args:
@@ -49,6 +49,7 @@ class MetaActionManager:
         self.current_uuid = self._normalize_uuid(video_uuid)
         self.current_chunk = None
         self.is_edited = False
+        self.current_data = None  # Clear previous data
 
         # Try edit layer first
         data, chunk = self._load_from_directory(self.edit_dir, self.current_uuid)
@@ -191,13 +192,38 @@ class MetaActionManager:
 
         return self.current_data.has_keyframe_at(frame_index)
 
+    def create_new(self, video_uuid: str, chunk_id: int, num_frames: int = 201):
+        """Create a new empty meta-action file for a video.
+
+        This is used when a video has no existing meta-action annotation
+        and the user wants to add keyframes.
+
+        Args:
+            video_uuid: UUID of the video
+            chunk_id: Chunk ID for directory structure
+            num_frames: Total number of frames (default 201 for 10Hz * 20.1s)
+        """
+        self.current_uuid = self._normalize_uuid(video_uuid)
+        self.current_chunk = f"meta_actions.chunk_{chunk_id:04d}"
+        self.is_edited = True
+
+        self.current_data = MetaActionFile(
+            video_uuid=self.current_uuid,
+            num_frames=num_frames,
+            num_keyframes=0,
+            keyframes=[],
+            action_statistics={},
+            keyframe_indices={},
+            smooth_data={},
+        )
+
     def add_keyframe(
         self,
         frame_index: int,
         timestamp_us: int,
         speed: float,
         acceleration: float,
-        yaw_rate: float,
+        curvature: float,
         long_action: str = "",
         lat_action: str = ""
     ) -> MetaActionKeyframe:
@@ -208,7 +234,7 @@ class MetaActionManager:
             timestamp_us: Timestamp in microseconds
             speed: Speed in m/s
             acceleration: Acceleration in m/s²
-            yaw_rate: Yaw rate in rad/s
+            curvature: Path curvature in 1/m
             long_action: Longitudinal action description (default empty)
             lat_action: Lateral action description (default empty)
 
@@ -216,7 +242,7 @@ class MetaActionManager:
             Created MetaActionKeyframe object
         """
         if not self.current_data:
-            raise RuntimeError("No meta-action file loaded. Call load() first.")
+            raise RuntimeError("No meta-action file loaded. Call load() or create_new() first.")
 
         timestamp_sec = timestamp_us / 1_000_000.0
 
@@ -228,7 +254,7 @@ class MetaActionManager:
             lat_action=lat_action,
             speed=speed,
             acceleration=acceleration,
-            yaw_rate=yaw_rate,
+            curvature=curvature,
         )
 
         self.current_data.add_keyframe(keyframe)

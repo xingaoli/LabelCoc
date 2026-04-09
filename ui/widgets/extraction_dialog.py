@@ -6,7 +6,6 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QVBoxLayout,
-    QWidget,
     QDialog,
 )
 
@@ -38,8 +37,10 @@ class ExtractionDialog(QDialog):
         self.progress_bar.setValue(0)
         layout.addWidget(self.progress_bar)
 
+        # Cancel button disabled - extraction must complete
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.clicked.connect(self.reject)
+        self.cancel_btn.setVisible(False)  # Hide cancel button
         layout.addWidget(self.cancel_btn, alignment=Qt.AlignmentFlag.AlignCenter)
 
         self.setLayout(layout)
@@ -64,14 +65,5 @@ class ExtractionDialog(QDialog):
         """
         self.status_label.setText(message)
         self.cancel_btn.setText("Close")
+        self.cancel_btn.setVisible(True)  # Show close button for error
         self.progress_bar.setValue(0)
-
-    def show_success(self, message: str):
-        """Show success message and auto-close.
-
-        Args:
-            message: Success message
-        """
-        self.status_label.setText(message)
-        self.progress_bar.setValue(100)
-        self.cancel_btn.setText("OK")

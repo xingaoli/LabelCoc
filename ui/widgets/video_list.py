@@ -194,7 +194,7 @@ class VideoList(QWidget):
         """
         # If it's a chunk item, toggle expand/collapse
         if item in self.chunk_items.values():
-            if self.tree.isItemExpanded(item):
+            if item.isExpanded():
                 self.tree.collapseItem(item)
             else:
                 self.tree.expandItem(item)

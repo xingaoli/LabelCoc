@@ -233,23 +233,22 @@ class MultiCameraPlayer(QWidget):
             egomotion_dir = _Path(self.egomotion_dir_override) if self.egomotion_dir_override else None
             self.egomotion_data = load_egomotion(clip_id, egomotion_dir=egomotion_dir)
 
-            # Load camera calibration for front cameras
-            front_cameras = ['camera_front_wide_120fov', 'camera_front_tele_30fov']
-            for camera_name in front_cameras:
+            # Load camera calibration for the current front camera
+            layout_name = self.layout_combo.currentText()
+            cameras = self.CAMERA_LAYOUTS.get(layout_name, [])
+            front_camera = cameras[1] if len(cameras) > 1 else None  # position (0,1) is front
+            if front_camera:
                 try:
-                    intrinsics = load_camera_intrinsics(clip_id, camera_name)
-                    extrinsics = load_camera_extrinsics(clip_id, camera_name)
+                    intrinsics = load_camera_intrinsics(clip_id, front_camera)
+                    extrinsics = load_camera_extrinsics(clip_id, front_camera)
 
-                    self.camera_intrinsics[camera_name] = intrinsics
-                    self.camera_extrinsics[camera_name] = extrinsics
-                    self.ftheta_cameras[camera_name] = FThetaCamera.from_numpy(intrinsics)
+                    self.camera_intrinsics[front_camera] = intrinsics
+                    self.camera_extrinsics[front_camera] = extrinsics
+                    self.ftheta_cameras[front_camera] = FThetaCamera.from_numpy(intrinsics)
                 except Exception as e:
-                    print(f"Failed to load calibration for {camera_name}: {e}")
-
-            print(f"Loaded trajectory data for clip {clip_id}")
+                    pass  # calibration not available for this camera
 
         except Exception as e:
-            print(f"Failed to load trajectory data: {e}")
             self.egomotion_data = None
             self.camera_intrinsics = {}
             self.camera_extrinsics = {}
@@ -286,15 +285,10 @@ class MultiCameraPlayer(QWidget):
                 ftheta_camera=self.ftheta_cameras[camera_name]
             )
 
-            if valid_mask.sum() > 0:
-                print(f"[Trajectory] Frame {frame_number}: {valid_mask.sum()} valid points for {camera_name}")
-            else:
-                print(f"[Trajectory] Frame {frame_number}: No valid points for {camera_name}")
-
             return pixel_coords, valid_mask
 
-        except Exception as e:
-            print(f"[Trajectory] Projection failed for {camera_name}: {e}")
+        except Exception:
+            pass
             import traceback
             traceback.print_exc()
             return None
@@ -493,8 +487,10 @@ class MultiCameraPlayer(QWidget):
         # Clear previous overlays
         display.clear_overlays()
 
-        # Compute and draw trajectory for front cameras
-        if self.trajectory_enabled and camera_name in ['camera_front_wide_120fov', 'camera_front_tele_30fov']:
+        # Compute and draw trajectory for the current front camera only
+        layout_name = self.layout_combo.currentText()
+        active_cameras = self.CAMERA_LAYOUTS.get(layout_name, [])
+        if self.trajectory_enabled and camera_name in active_cameras:
             trajectory_result = self._compute_trajectory_projection(camera_name, self.current_frame_number)
 
             if trajectory_result is not None:
