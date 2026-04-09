@@ -52,8 +52,8 @@ tmp/
 data/
 labels/
 
-# External official code (don't modify)
-external_code/
+# Reference official code (don't modify)
+ref_code/
 
 # Claude AI
 .claude/

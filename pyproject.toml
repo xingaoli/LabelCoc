@@ -3,7 +3,7 @@ name = "labelcoc"
 version = "0.1.0"
 description = "Video annotation tool for autonomous driving datasets"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.12"
 dependencies = [
     "pyside6>=6.6.0",
     "opencv-python>=4.8.0",
@@ -15,6 +15,7 @@ dependencies = [
     "scipy>=1.10.0",
     "matplotlib>=3.7.0",
     "python-dotenv>=1.0.0",
+    "physical-ai-av",
 ]
 
 [build-system]
@@ -29,9 +30,15 @@ dev = []
 
 [tool.uv.sources]
 torch = { index = "torch-cpu" }
+physical-ai-av = { workspace = true, editable = true }
 
 [[tool.uv.index]]
 name = "torch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
+
+[tool.uv.workspace]
+members = [
+    "physical_ai_av",
+]
 
