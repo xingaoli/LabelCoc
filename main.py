@@ -17,7 +17,7 @@ def main():
 
     # Set application properties
     app.setApplicationName("LabelCoc")
-    app.setApplicationVersion("0.1.0")
+    app.setApplicationVersion("0.2.0")
     app.setOrganizationName("LabelCoc")
 
     # Create and show main window

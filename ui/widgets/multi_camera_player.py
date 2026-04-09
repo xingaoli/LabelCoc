@@ -30,19 +30,9 @@ class MultiCameraPlayer(QWidget):
     # Camera layouts (2 rows x 3 columns)
     # Row 0: Left Front + Front (Wide/Tele) + Right Front
     # Row 1: Rear Left + Rear + Rear Right
+    # Both layouts always show 6 cameras, only the front camera differs
     CAMERA_LAYOUTS = {
-        "Wide Front (1 cam)": [
-            "camera_front_wide_120fov",
-        ],
-        "Tele Front (1 cam)": [
-            "camera_front_tele_30fov",
-        ],
-        "Wide Front + L/R (3 cams)": [
-            "camera_cross_left_120fov",
-            "camera_front_wide_120fov",
-            "camera_cross_right_120fov",
-        ],
-        "All 6 Cams": [
+        "Wide Front": [
             "camera_cross_left_120fov",
             "camera_front_wide_120fov",
             "camera_cross_right_120fov",
@@ -50,7 +40,24 @@ class MultiCameraPlayer(QWidget):
             "camera_rear_tele_30fov",
             "camera_rear_right_70fov",
         ],
+        "Tele Front": [
+            "camera_cross_left_120fov",
+            "camera_front_tele_30fov",
+            "camera_cross_right_120fov",
+            "camera_rear_left_70fov",
+            "camera_rear_tele_30fov",
+            "camera_rear_right_70fov",
+        ],
     }
+
+    # All cameras used in the grid (excluding front which is swapped by layout)
+    FIXED_CAMERAS = [
+        "camera_cross_left_120fov",
+        "camera_cross_right_120fov",
+        "camera_rear_left_70fov",
+        "camera_rear_tele_30fov",
+        "camera_rear_right_70fov",
+    ]
 
     def __init__(self, parent=None):
         """Initialize multi-camera player."""
@@ -74,6 +81,7 @@ class MultiCameraPlayer(QWidget):
         self.camera_intrinsics = {}  # camera_name -> intrinsics
         self.camera_extrinsics = {}  # camera_name -> extrinsics
         self.ftheta_cameras = {}  # camera_name -> FThetaCamera
+        self.egomotion_dir_override = None  # Override path for egomotion loading
 
         self._init_ui()
 
@@ -83,9 +91,10 @@ class MultiCameraPlayer(QWidget):
 
         # Camera layout selector
         control_layout = QHBoxLayout()
-        control_layout.addWidget(QLabel("Layout:"))
+        control_layout.addWidget(QLabel("Front Camera:"))
         self.layout_combo = QComboBox()
         self.layout_combo.addItems(self.CAMERA_LAYOUTS.keys())
+        self.layout_combo.setCurrentText("Wide Front")  # Default to wide
         self.layout_combo.currentTextChanged.connect(self._on_layout_changed)
         control_layout.addWidget(self.layout_combo)
 
@@ -195,11 +204,8 @@ class MultiCameraPlayer(QWidget):
         active_cameras = self.CAMERA_LAYOUTS.get(layout_name, [])
 
         # Emit signal to notify parent to reload only needed videos
+        # Parent (MainWindow) is responsible for calling load_videos after loading data
         self.layout_changed.emit(active_cameras)
-
-        # Reload display with current videos
-        if self.current_video_uuid:
-            self.load_videos(self.current_video_uuid)
 
     def _on_trajectory_toggled(self, state: int):
         """Handle trajectory checkbox toggle.
@@ -223,7 +229,9 @@ class MultiCameraPlayer(QWidget):
             from utils.camera.ftheta import FThetaCamera
 
             # Load egomotion data
-            self.egomotion_data = load_egomotion(clip_id)
+            from pathlib import Path as _Path
+            egomotion_dir = _Path(self.egomotion_dir_override) if self.egomotion_dir_override else None
+            self.egomotion_data = load_egomotion(clip_id, egomotion_dir=egomotion_dir)
 
             # Load camera calibration for front cameras
             front_cameras = ['camera_front_wide_120fov', 'camera_front_tele_30fov']
@@ -344,10 +352,8 @@ class MultiCameraPlayer(QWidget):
         # Update display labels and load videos for active cameras
         success_count = 0
 
-        if len(cameras) == 1:
-            # Single camera: place in center of first row (0, 1)
-            camera_name = cameras[0]
-            row, col = 0, 1
+        for i, camera_name in enumerate(cameras):
+            row, col = positions[i]
             item = grid_layout.itemAtPosition(row, col)
 
             if item:
@@ -376,38 +382,6 @@ class MultiCameraPlayer(QWidget):
                                 self.total_frames = vm.total_frames
                     else:
                         display.setText("Not available")
-        else:
-            # Multiple cameras: fill in order
-            for i, camera_name in enumerate(cameras):
-                row, col = positions[i]
-                item = grid_layout.itemAtPosition(row, col)
-
-                if item:
-                    container = item.widget()
-                    if container:
-                        container_layout = container.layout()
-                        label = container_layout.itemAt(0).widget()
-                        display = container_layout.itemAt(1).widget()
-
-                        label.setText(camera_name)
-                        display.setText("Loading...")
-                        self.camera_labels[camera_name] = label
-                        self.camera_displays[camera_name] = display
-
-                        # Load video
-                        if camera_name in self.video_managers:
-                            vm = self.video_managers[camera_name]
-                            if vm.current_video and vm.current_video.uuid == video_uuid:
-                                frame = vm.get_frame(0)
-                                if frame is not None:
-                                    self._update_display(camera_name, frame)
-                                    success_count += 1
-
-                                # Use first successful video for timing info
-                                if self.total_frames == 0:
-                                    self.total_frames = vm.total_frames
-                        else:
-                            display.setText("Not available")
 
         if success_count > 0:
             self.slider.setEnabled(True)

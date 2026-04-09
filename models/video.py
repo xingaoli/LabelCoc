@@ -14,12 +14,14 @@ class Video:
         camera_name: Camera name (e.g., "camera_front_wide_120fov")
         frame_dir: Path to the directory containing image frames
         chunk_name: Chunk directory name (e.g., "camera_front_wide_120fov.chunk_0000")
+        chunk_id: Chunk number (e.g., 0 for chunk_0000)
     """
 
     uuid: str
     camera_name: str
     frame_dir: str
     chunk_name: str
+    chunk_id: int = 0
 
     @property
     def annotation_filename(self) -> str:

@@ -16,14 +16,19 @@ class EgomotionManager:
     No interpolation is needed - direct frame indexing can be used.
     """
 
-    def __init__(self, dataset_path: str):
+    def __init__(self, dataset_path: str, egomotion_dir_override: str = ""):
         """Initialize egomotion manager.
 
         Args:
             dataset_path: Path to dataset root directory
+            egomotion_dir_override: Override path for egomotion_corrected directory.
+                If provided, used instead of dataset_path/labels/egomotion_corrected.
         """
         self.dataset_path = Path(dataset_path)
-        self.egomotion_dir = self.dataset_path / "labels" / "egomotion_corrected"
+        if egomotion_dir_override:
+            self.egomotion_dir = Path(egomotion_dir_override)
+        else:
+            self.egomotion_dir = self.dataset_path / "labels" / "egomotion_corrected"
         self.current_data = None
         self.current_uuid = None
 

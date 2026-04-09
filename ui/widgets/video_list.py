@@ -2,7 +2,6 @@
 
 from PySide6.QtCore import Signal, Qt
 from PySide6.QtWidgets import (
-    QHeaderView,
     QLineEdit,
     QLabel,
     QTreeWidget,
@@ -15,7 +14,7 @@ from models.video import Video
 
 
 class VideoList(QWidget):
-    """Video selection widget with tree structure and search."""
+    """Video selection widget with tree structure grouped by chunk."""
 
     # Signals
     video_selected = Signal(object)  # Video object
@@ -25,7 +24,7 @@ class VideoList(QWidget):
         super().__init__(parent)
 
         self.videos = []
-        self.camera_items = {}  # camera_name -> QTreeWidgetItem
+        self.chunk_items = {}  # "chunk_XXXX" -> QTreeWidgetItem
         self.video_items = {}  # video.uuid -> QTreeWidgetItem
 
         self._init_ui()
@@ -51,7 +50,7 @@ class VideoList(QWidget):
 
         # Tree widget
         self.tree = QTreeWidget()
-        self.tree.setHeaderLabels(["Video", "UUID"])
+        self.tree.setHeaderLabels(["Chunk / Clip", "UUID"])
         self.tree.setColumnWidth(0, 200)
         self.tree.setColumnWidth(1, 100)
         self.tree.itemSelectionChanged.connect(self._on_selection_changed)
@@ -71,32 +70,33 @@ class VideoList(QWidget):
         self._update_info()
 
     def _build_tree(self):
-        """Build tree structure from videos."""
+        """Build tree structure from videos, grouped by chunk."""
         self.tree.clear()
-        self.camera_items.clear()
+        self.chunk_items.clear()
         self.video_items.clear()
 
-        # Group videos by camera
-        camera_groups = {}
+        # Group videos by chunk
+        chunk_groups = {}
         for video in self.videos:
-            if video.camera_name not in camera_groups:
-                camera_groups[video.camera_name] = []
-            camera_groups[video.camera_name].append(video)
+            chunk_key = f"chunk_{video.chunk_id:04d}"
+            if chunk_key not in chunk_groups:
+                chunk_groups[chunk_key] = []
+            chunk_groups[chunk_key].append(video)
 
-        # Sort cameras alphabetically
-        for camera_name in sorted(camera_groups.keys()):
-            # Create camera node
-            camera_item = QTreeWidgetItem(self.tree)
-            camera_item.setText(0, camera_name)
-            camera_item.setText(1, f"{len(camera_groups[camera_name])} videos")
+        # Sort chunks by ID
+        for chunk_key in sorted(chunk_groups.keys()):
+            # Create chunk node
+            chunk_item = QTreeWidgetItem(self.tree)
+            chunk_item.setText(0, chunk_key)
+            chunk_item.setText(1, f"{len(chunk_groups[chunk_key])} clips")
 
             # Store reference
-            self.camera_items[camera_name] = camera_item
+            self.chunk_items[chunk_key] = chunk_item
 
-            # Add videos under camera
-            videos = sorted(camera_groups[camera_name], key=lambda v: v.uuid)
+            # Add videos under chunk
+            videos = sorted(chunk_groups[chunk_key], key=lambda v: v.uuid)
             for video in videos:
-                video_item = QTreeWidgetItem(camera_item)
+                video_item = QTreeWidgetItem(chunk_item)
                 video_item.setText(0, f"{video.uuid[:8]}...")
                 video_item.setText(1, video.uuid)
                 video_item.setData(0, Qt.ItemDataRole.UserRole, video)
@@ -104,10 +104,10 @@ class VideoList(QWidget):
                 # Store reference
                 self.video_items[video.uuid] = video_item
 
-        # Expand first camera by default
-        if self.camera_items:
-            first_camera = list(self.camera_items.keys())[0]
-            self.tree.expandItem(self.camera_items[first_camera])
+        # Expand first chunk by default
+        if self.chunk_items:
+            first_chunk = list(self.chunk_items.keys())[0]
+            self.tree.expandItem(self.chunk_items[first_chunk])
 
     def _update_info(self, showing_count=None):
         """Update info label.
@@ -116,9 +116,9 @@ class VideoList(QWidget):
             showing_count: Number of videos currently showing (if filtered)
         """
         if showing_count is not None:
-            self.info_label.setText(f"Showing {showing_count} / {len(self.videos)} videos")
+            self.info_label.setText(f"Showing {showing_count} / {len(self.videos)} clips")
         else:
-            self.info_label.setText(f"{len(self.videos)} videos loaded")
+            self.info_label.setText(f"{len(self.videos)} clips loaded")
 
     def _on_search_text_changed(self, text: str):
         """Handle search text change.
@@ -136,38 +136,38 @@ class VideoList(QWidget):
 
         # Filter items
         showing_count = 0
-        for camera_name, camera_item in self.camera_items.items():
-            camera_visible = False
-            camera_visible_count = 0
+        for chunk_key, chunk_item in self.chunk_items.items():
+            chunk_visible = False
+            chunk_visible_count = 0
 
-            # Check each video under this camera
-            for i in range(camera_item.childCount()):
-                video_item = camera_item.child(i)
+            # Check each video under this chunk
+            for i in range(chunk_item.childCount()):
+                video_item = chunk_item.child(i)
                 video: Video = video_item.data(0, Qt.ItemDataRole.UserRole)
 
                 # Check if UUID matches
                 if search_term in video.uuid.lower():
                     video_item.setHidden(False)
-                    camera_visible = True
-                    camera_visible_count += 1
+                    chunk_visible = True
+                    chunk_visible_count += 1
                 else:
                     video_item.setHidden(True)
 
-            showing_count += camera_visible_count
+            showing_count += chunk_visible_count
 
-            # Show camera only if it has visible children
-            camera_item.setHidden(not camera_visible)
-            if camera_visible:
-                self.tree.expandItem(camera_item)
+            # Show chunk only if it has visible children
+            chunk_item.setHidden(not chunk_visible)
+            if chunk_visible:
+                self.tree.expandItem(chunk_item)
 
         self._update_info(showing_count)
 
     def _show_all_items(self):
         """Show all items in the tree."""
-        for camera_item in self.camera_items.values():
-            camera_item.setHidden(False)
-            for i in range(camera_item.childCount()):
-                video_item = camera_item.child(i)
+        for chunk_item in self.chunk_items.values():
+            chunk_item.setHidden(False)
+            for i in range(chunk_item.childCount()):
+                video_item = chunk_item.child(i)
                 video_item.setHidden(False)
 
     def _on_selection_changed(self):
@@ -192,8 +192,8 @@ class VideoList(QWidget):
             item: Clicked item
             column: Column index
         """
-        # If it's a camera item, toggle expand/collapse
-        if item in self.camera_items.values():
+        # If it's a chunk item, toggle expand/collapse
+        if item in self.chunk_items.values():
             if self.tree.isItemExpanded(item):
                 self.tree.collapseItem(item)
             else:

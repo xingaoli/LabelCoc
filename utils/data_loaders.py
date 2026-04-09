@@ -19,12 +19,13 @@ DATA_ROOT = Path(os.getenv("DATA_ROOT", "/home/xingao/data/PhysicalAI-Autonomous
 LABELS_DIR = Path(os.getenv("LABELS_DIR", DATA_ROOT / "labels"))
 
 
-def load_egomotion(clip_id: str) -> pd.DataFrame:
+def load_egomotion(clip_id: str, egomotion_dir: Path = None) -> pd.DataFrame:
     """
     加载egomotion数据（从corrected目录，已与camera帧对齐）
 
     Args:
         clip_id: 视频clip的ID
+        egomotion_dir: 自定义egomotion目录。如果为None，使用默认DATA_ROOT/labels/egomotion_corrected
 
     Returns:
         DataFrame with columns: [timestamp, x, y, z, qx, qy, qz, qw, vx, vy, vz, ax, ay, az, curvature]
@@ -32,7 +33,8 @@ def load_egomotion(clip_id: str) -> pd.DataFrame:
     import zipfile
     from io import BytesIO
 
-    egomotion_dir = DATA_ROOT / "labels" / "egomotion_corrected"
+    if egomotion_dir is None:
+        egomotion_dir = DATA_ROOT / "labels" / "egomotion_corrected"
 
     # 查找包含该clip_id的zip文件
     zip_files = list(egomotion_dir.glob("egomotion.chunk_*.zip"))

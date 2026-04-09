@@ -1,8 +1,10 @@
 """Main application window."""
 
+import os
+from collections import defaultdict
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Slot
+from PySide6.QtCore import Qt, QThread, Slot
 from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
     QFileDialog,
@@ -17,16 +19,29 @@ from PySide6.QtWidgets import (
 )
 
 from core.annotation_manager import AnnotationManager
-from core.dataset_scanner import DatasetScanner
+from core.dataset_scanner import DatasetScanner, CACHE_ROOT
 from core.egomotion_manager import EgomotionManager
 from core.image_sequence_manager import ImageSequenceManager
 from core.meta_action_manager import MetaActionManager
+from core.clip_extraction_worker import ClipExtractionWorker
 from models.annotation import Annotation, MetaActionKeyframe
 from models.video import Video
 from ui.widgets.annotation_panel import AnnotationPanel, AnnotationType
+from ui.widgets.extraction_dialog import ExtractionDialog
 from ui.widgets.multi_camera_player import MultiCameraPlayer
 from ui.widgets.vehicle_data_panel import VehicleDataPanel
 from ui.widgets.video_list import VideoList
+
+# All cameras used by the UI layouts
+ALL_UI_CAMERAS = [
+    "camera_cross_left_120fov",
+    "camera_front_wide_120fov",
+    "camera_cross_right_120fov",
+    "camera_rear_left_70fov",
+    "camera_rear_tele_30fov",
+    "camera_rear_right_70fov",
+    "camera_front_tele_30fov",
+]
 
 
 class MainWindow(QMainWindow):
@@ -43,11 +58,21 @@ class MainWindow(QMainWindow):
         self.egomotion_manager = None
         self.dataset_scanner = None
 
+        # Dataset paths
+        self.data_root = None
+        self.cache_root = CACHE_ROOT
+
         # Current video
         self.current_video: Video = None
         self.current_video_uuid: str = None
         self.all_videos_by_camera = {}  # Store all videos grouped by camera for current UUID
         self.current_annotation_type = AnnotationType.META_ACTION  # Current annotation type (default: meta-action)
+
+        # Extraction state
+        self._extraction_thread = None
+        self._extraction_worker = None
+        self._extraction_dialog = None
+        self._extraction_is_initial_load = True  # True = first load, False = layout switch
 
         self._init_ui()
         self._create_menus()
@@ -171,51 +196,64 @@ class MainWindow(QMainWindow):
         self.status_bar.showMessage("Ready")
 
     def _load_default_dataset(self):
-        """Load default dataset from data directory."""
-        default_path = Path("data/PhysicalAI-Autonomous-Vehicles-base-wo-lidar-radar")
-        if default_path.exists():
-            self._load_dataset(str(default_path))
+        """Load default dataset from .env DATA_ROOT."""
+        from dotenv import load_dotenv
+        load_dotenv()
+
+        data_root = os.getenv("DATA_ROOT", "")
+        if data_root and Path(data_root).exists():
+            self._load_dataset(data_root)
         else:
-            self.status_bar.showMessage("Default dataset not found. Please open dataset manually.")
+            self.status_bar.showMessage("DATA_ROOT not set or invalid. Please open dataset manually (Ctrl+O).")
 
     def _load_dataset(self, dataset_path: str):
         """Load dataset from path.
 
         Args:
-            dataset_path: Path to dataset directory
+            dataset_path: Path to raw dataset directory
         """
         try:
-            self.dataset_scanner = DatasetScanner(dataset_path)
+            self.data_root = Path(dataset_path)
+            self.cache_root = CACHE_ROOT
+            self.cache_root.mkdir(parents=True, exist_ok=True)
 
-            # Scan all videos
+            self.dataset_scanner = DatasetScanner(dataset_path, cache_root=str(self.cache_root))
+
+            # Scan all clips
             videos = self.dataset_scanner.scan_all()
 
             if not videos:
-                QMessageBox.warning(self, "No Videos", "No videos found in the dataset.")
+                QMessageBox.warning(self, "No Clips", "No clips found in the dataset.")
                 return
 
-            # Group videos by camera
-            from collections import defaultdict
-            videos_by_camera = defaultdict(list)
-            for video in videos:
-                videos_by_camera[video.camera_name].append(video)
-
-            # Create video managers for each camera
-            for camera_name in videos_by_camera.keys():
-                if not camera_name.startswith('.'):
-                    vm = ImageSequenceManager()
-                    self.video_managers[camera_name] = vm
+            # Create video managers for all known cameras
+            for camera_name in ALL_UI_CAMERAS:
+                self.video_managers[camera_name] = ImageSequenceManager()
 
             # Set video managers to player
             self.multi_camera_player.set_video_managers(self.video_managers)
 
+            # Set egomotion dir override on player (for trajectory projection)
+            cache_egomotion_dir = self.cache_root / "labels" / "egomotion_corrected"
+            self.multi_camera_player.egomotion_dir_override = str(cache_egomotion_dir)
+
             # Load videos in list
             self.video_list.load_videos(videos)
 
-            # Create egomotion manager (for trajectory projection and other features)
-            self.egomotion_manager = EgomotionManager(dataset_path)
+            # Create egomotion manager pointing to cache
+            self.egomotion_manager = EgomotionManager(
+                dataset_path, egomotion_dir_override=str(cache_egomotion_dir)
+            )
 
-            self.status_bar.showMessage(f"Loaded {len(videos)} videos from {len(self.video_managers)} cameras")
+            # Create annotation and meta-action managers pointing to cache labels
+            cache_labels_dir = self.cache_root / "labels"
+            self.annotation_manager = AnnotationManager(labels_dir=str(cache_labels_dir / "coc"))
+            self.meta_action_manager = MetaActionManager(labels_dir=str(cache_labels_dir))
+
+            available_chunks = self.dataset_scanner.get_available_chunks()
+            self.status_bar.showMessage(
+                f"Loaded {len(videos)} clips from {len(available_chunks)} chunks"
+            )
 
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to load dataset:\n{e}")
@@ -229,7 +267,9 @@ class MainWindow(QMainWindow):
 
     @Slot(object)
     def _on_video_selected(self, video: Video):
-        """Handle video selection.
+        """Handle video selection from the list.
+
+        Checks cache, triggers extraction if needed, then loads clip data.
 
         Args:
             video: Selected Video object
@@ -237,72 +277,184 @@ class MainWindow(QMainWindow):
         self.current_video = video
         self.current_video_uuid = video.uuid
 
-        # Group all videos by camera for this UUID
-        from collections import defaultdict
-        if self.dataset_scanner:
-            all_videos = self.dataset_scanner.scan_all()
-            videos_by_camera = defaultdict(list)
-            for v in all_videos:
-                if v.uuid == video.uuid:
-                    videos_by_camera[v.camera_name].append(v)
+        # Check if primary camera frames are already cached
+        if self.dataset_scanner.is_clip_cached(video.uuid, video.chunk_id):
+            self._load_clip_data(video)
+        else:
+            self._extraction_is_initial_load = True
+            self._start_extraction(video)
 
-            # Store for later use when layout changes
-            self.all_videos_by_camera = dict(videos_by_camera)
+    def _start_extraction(self, video: Video, cameras: list = None):
+        """Start background extraction for a clip.
 
-            # Load videos only for cameras in current layout
-            self._load_videos_for_current_layout()
+        Args:
+            video: Video object to extract
+            cameras: List of camera names to extract. Defaults to all UI cameras.
+        """
+        if cameras is None:
+            # Default: extract all cameras (wide + tele + others)
+            cameras = list(ALL_UI_CAMERAS)
 
-            # Load egomotion data for trajectory projection and other features
-            if self.egomotion_manager:
-                self.egomotion_manager.load_egomotion(video.uuid)
+        # Create extraction worker
+        self._extraction_worker = ClipExtractionWorker(
+            data_root=str(self.data_root),
+            video_uuid=video.uuid,
+            chunk_id=video.chunk_id,
+            cameras_to_extract=cameras,
+            cache_root=str(self.cache_root),
+        )
 
-            # Load meta-action data and extract smooth_data for vehicle panel
-            if self.meta_action_manager.load(video.uuid):
-                # Load smooth_data into vehicle panel for real-time display
-                smooth_data = self.meta_action_manager.current_data.smooth_data
-                if smooth_data:
-                    self.vehicle_data_panel.load_data(smooth_data)
+        # Create thread
+        self._extraction_thread = QThread(self)
+        self._extraction_worker.moveToThread(self._extraction_thread)
+        self._extraction_thread.started.connect(self._extraction_worker.run)
+        self._extraction_thread.finished.connect(self._extraction_thread.deleteLater)
+
+        # Create dialog
+        self._extraction_dialog = ExtractionDialog(self)
+
+        # Connect signals
+        self._extraction_worker.extraction_progress.connect(self._extraction_dialog.update_progress)
+        self._extraction_worker.extraction_finished.connect(self._on_extraction_finished)
+        self._extraction_worker.extraction_error.connect(self._on_extraction_error)
+        self._extraction_dialog.rejected.connect(self._on_extraction_cancelled)
+
+        # Disable video list during extraction
+        self.video_list.setEnabled(False)
+
+        # Start
+        self._extraction_thread.start()
+        self._extraction_dialog.exec()
+
+    @Slot(bool, str)
+    def _on_extraction_finished(self, success: bool, message: str):
+        """Handle extraction completion.
+
+        Args:
+            success: Whether extraction succeeded
+            message: Status message
+        """
+        self._cleanup_extraction()
+        self.video_list.setEnabled(True)
+
+        if self._extraction_dialog:
+            self._extraction_dialog.accept()
+
+        if success:
+            if self.current_video:
+                if self._extraction_is_initial_load:
+                    self._load_clip_data(self.current_video)
                 else:
-                    # Fallback to egomotion data if smooth_data not available
-                    all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
-                    if all_data is not None:
-                        self.vehicle_data_panel.load_data(all_data)
-                    else:
-                        self.vehicle_data_panel.clear_data()
+                    current_layout = self.multi_camera_player.layout_combo.currentText()
+                    active_cameras = MultiCameraPlayer.CAMERA_LAYOUTS[current_layout]
+                    self._do_layout_change(active_cameras)
+        else:
+            QMessageBox.warning(self, "Extraction Failed", message)
 
-                # Load keyframes into annotation panel
-                self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
-                # If currently in meta-action mode, update the UI for current frame
-                if self.current_annotation_type == AnnotationType.META_ACTION:
-                    self._update_meta_action_ui_for_current_frame()
+    @Slot(str)
+    def _on_extraction_error(self, message: str):
+        """Handle extraction error.
+
+        Args:
+            message: Error message
+        """
+        self._cleanup_extraction()
+        self.video_list.setEnabled(True)
+
+        if self._extraction_dialog:
+            self._extraction_dialog.show_error(message)
+
+        # If this was a layout-triggered extraction, revert combo to Wide Front
+        if self.current_video:
+            self.multi_camera_player.layout_combo.blockSignals(True)
+            self.multi_camera_player.layout_combo.setCurrentText("Wide Front")
+            self.multi_camera_player.layout_combo.blockSignals(False)
+
+    @Slot()
+    def _on_extraction_cancelled(self):
+        """Handle extraction dialog cancellation."""
+        if self._extraction_worker:
+            self._extraction_worker.cancel()
+
+    def _cleanup_extraction(self):
+        """Clean up extraction thread and worker."""
+        if self._extraction_thread:
+            self._extraction_thread.quit()
+            self._extraction_thread = None
+        self._extraction_worker = None
+        self._extraction_dialog = None
+
+    def _load_clip_data(self, video: Video):
+        """Load clip data from cache (frames, egomotion, annotations).
+
+        Args:
+            video: Video object for the selected clip
+        """
+        uuid = video.uuid
+        chunk_id = video.chunk_id
+
+        # Build Video objects for all cached cameras
+        videos_by_camera = {}
+        for cam in ALL_UI_CAMERAS:
+            frame_dir = self.dataset_scanner.get_cache_frame_dir(uuid, cam, chunk_id)
+            if frame_dir.exists() and list(frame_dir.glob("frame_*.jpg")):
+                v = Video(
+                    uuid=uuid,
+                    camera_name=cam,
+                    frame_dir=str(frame_dir),
+                    chunk_name=f"{cam}.chunk_{chunk_id:04d}",
+                    chunk_id=chunk_id,
+                )
+                videos_by_camera[cam] = [v]
+
+        self.all_videos_by_camera = videos_by_camera
+
+        # Load videos for current layout
+        self._load_videos_for_current_layout()
+
+        # Load egomotion data
+        if self.egomotion_manager:
+            self.egomotion_manager.load_egomotion(uuid)
+
+        # Load meta-action data and extract smooth_data for vehicle panel
+        if self.meta_action_manager.load(uuid):
+            smooth_data = self.meta_action_manager.current_data.smooth_data
+            if smooth_data:
+                self.vehicle_data_panel.load_data(smooth_data)
             else:
-                # No meta-action data, use egomotion for vehicle panel
                 all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
                 if all_data is not None:
                     self.vehicle_data_panel.load_data(all_data)
                 else:
                     self.vehicle_data_panel.clear_data()
-                self.annotation_panel.clear_keyframes()
 
-            # Load videos in player (pass clip_id for trajectory projection)
-            self.multi_camera_player.load_videos(video.uuid, clip_id=video.uuid)
-
-            # Load or create annotation file
-            if self.annotation_manager.annotation_exists(video):
-                self.annotation_manager.load(video)
+            self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+            if self.current_annotation_type == AnnotationType.META_ACTION:
+                self._update_meta_action_ui_for_current_frame()
+        else:
+            all_data = self.egomotion_manager.get_all_data() if self.egomotion_manager else None
+            if all_data is not None:
+                self.vehicle_data_panel.load_data(all_data)
             else:
-                self.annotation_manager.create_new(video)
+                self.vehicle_data_panel.clear_data()
+            self.annotation_panel.clear_keyframes()
 
-            # Load annotations into panel
-            self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
+        # Load videos in player
+        self.multi_camera_player.load_videos(uuid, clip_id=uuid)
 
-            self.status_bar.showMessage(f"Loaded: {video.camera_name} - {video.uuid[:8]}")
+        # Load or create annotation file
+        if self.annotation_manager.annotation_exists(video):
+            self.annotation_manager.load(video)
+        else:
+            self.annotation_manager.create_new(video)
+
+        # Load annotations into panel
+        self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
+
+        self.status_bar.showMessage(f"Loaded: {video.camera_name} - {video.uuid[:8]}")
 
     def _load_videos_for_current_layout(self):
         """Load videos only for cameras in the current layout."""
-        from ui.widgets.multi_camera_player import MultiCameraPlayer
-
-        # Get current layout's active cameras
         layout_name = self.multi_camera_player.layout_combo.currentText()
         active_cameras = MultiCameraPlayer.CAMERA_LAYOUTS.get(layout_name, [])
 
@@ -325,11 +477,70 @@ class MainWindow(QMainWindow):
     def _on_layout_changed(self, active_cameras: list):
         """Handle layout change in multi-camera player.
 
+        Only the front camera differs between layouts. If it's not cached,
+        triggers extraction. If it doesn't exist in the dataset, shows a warning.
+
         Args:
             active_cameras: List of camera names that should be loaded
         """
         if not self.current_video_uuid:
             return
+
+        # The only camera that changes between layouts is the front camera
+        current_layout = self.multi_camera_player.layout_combo.currentText()
+        new_front = MultiCameraPlayer.CAMERA_LAYOUTS[current_layout][1]  # position (0,1)
+
+        # Check if this front camera is already cached
+        frame_dir = self.dataset_scanner.get_cache_frame_dir(
+            self.current_video_uuid, new_front, self.current_video.chunk_id
+        )
+        if frame_dir.exists() and list(frame_dir.glob("frame_*.jpg")):
+            # Already cached, just reload
+            self._do_layout_change(active_cameras)
+        else:
+            # Need to check if this camera exists in the dataset at all
+            camera_dir = self.data_root / "camera" / new_front
+            chunk_zip = camera_dir / f"{new_front}.chunk_{self.current_video.chunk_id:04d}.zip"
+            if not chunk_zip.exists():
+                # Camera doesn't exist in dataset — show warning and revert
+                QMessageBox.warning(
+                    self, "Camera Not Available",
+                    f"The {new_front} is not available for this clip.\n"
+                    f"Reverting to Wide Front."
+                )
+                self.multi_camera_player.layout_combo.blockSignals(True)
+                self.multi_camera_player.layout_combo.setCurrentText("Wide Front")
+                self.multi_camera_player.layout_combo.blockSignals(False)
+                return
+
+            # Camera exists but not extracted yet — trigger extraction
+            self._extraction_is_initial_load = False
+            self._start_extraction(self.current_video, cameras=[new_front])
+
+    def _do_layout_change(self, active_cameras: list):
+        """Actually perform layout change after ensuring cameras are cached.
+
+        Args:
+            active_cameras: List of camera names to load
+        """
+        # Rebuild videos_by_camera from cache
+        uuid = self.current_video_uuid
+        chunk_id = self.current_video.chunk_id
+        videos_by_camera = {}
+        for cam in active_cameras:
+            frame_dir = self.dataset_scanner.get_cache_frame_dir(uuid, cam, chunk_id)
+            if frame_dir.exists() and list(frame_dir.glob("frame_*.jpg")):
+                v = Video(
+                    uuid=uuid,
+                    camera_name=cam,
+                    frame_dir=str(frame_dir),
+                    chunk_name=f"{cam}.chunk_{chunk_id:04d}",
+                    chunk_id=chunk_id,
+                )
+                videos_by_camera[cam] = [v]
+
+        # Merge with existing
+        self.all_videos_by_camera.update(videos_by_camera)
 
         # Close all video managers to free resources
         for camera_name, vm in self.video_managers.items():
@@ -344,7 +555,7 @@ class MainWindow(QMainWindow):
                     if self.video_managers[camera_name].load_video(camera_videos[0]):
                         loaded_count += 1
 
-        # Update player display (pass clip_id for trajectory projection)
+        # Update player display
         self.multi_camera_player.load_videos(self.current_video_uuid, clip_id=self.current_video_uuid)
 
         self.status_bar.showMessage(f"Layout changed: Loaded {loaded_count} cameras")
@@ -371,7 +582,6 @@ class MainWindow(QMainWindow):
         frame_number = self.multi_camera_player.get_current_frame_number()
 
         if self.meta_action_manager.is_loaded():
-            # Get raw data from smooth_data in meta-action file
             raw_data = self.meta_action_manager.get_raw_data_at_frame(frame_number)
             if raw_data:
                 speed = raw_data['speed']
@@ -438,7 +648,6 @@ class MainWindow(QMainWindow):
             self.current_annotation_type = AnnotationType.COC
         else:
             self.current_annotation_type = AnnotationType.META_ACTION
-            # Load meta-action data if not already loaded
             if self.current_video_uuid and not self.meta_action_manager.is_loaded():
                 if self.meta_action_manager.load(self.current_video_uuid):
                     self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
@@ -446,17 +655,7 @@ class MainWindow(QMainWindow):
     @Slot(int, int, float, float, float, str, str)
     def _on_meta_action_add_keyframe(self, frame_index: int, timestamp_us: int, speed: float,
                                      acceleration: float, yaw_rate: float, long_action: str, lat_action: str):
-        """Handle meta-action keyframe addition.
-
-        Args:
-            frame_index: Frame index
-            timestamp_us: Timestamp in microseconds
-            speed: Speed in m/s
-            acceleration: Acceleration in m/s²
-            yaw_rate: Yaw rate in rad/s
-            long_action: Longitudinal action label
-            lat_action: Lateral action label
-        """
+        """Handle meta-action keyframe addition."""
         if not self.meta_action_manager.is_loaded():
             return
 
@@ -470,11 +669,7 @@ class MainWindow(QMainWindow):
 
     @Slot(int)
     def _on_meta_action_remove_keyframe(self, frame_index: int):
-        """Handle meta-action keyframe removal.
-
-        Args:
-            frame_index: Frame index
-        """
+        """Handle meta-action keyframe removal."""
         if not self.meta_action_manager.is_loaded():
             return
 
@@ -495,17 +690,17 @@ class MainWindow(QMainWindow):
             "• 6-camera synchronized view<br>"
             "• Real-time vehicle telemetry<br>"
             "• Frame-by-frame annotation<br>"
-            "• Automatic playback<br><br>"
+            "• On-demand video extraction<br><br>"
             "Built with PySide6 and OpenCV",
         )
 
     def closeEvent(self, event):
-        """Handle window close event.
+        """Handle window close event."""
+        # Cancel any pending extraction
+        if self._extraction_worker:
+            self._extraction_worker.cancel()
 
-        Args:
-            event: Close event
-        """
-        # Cleanup
+        # Cleanup video managers
         for vm in self.video_managers.values():
             vm.close()
         event.accept()
