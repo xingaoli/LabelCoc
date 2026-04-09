@@ -57,7 +57,7 @@ PhysicalAI 原始数据集
         │
         │  应用加载
         ▼
-ImageSequenceManager / EgomotionManager / AnnotationManager
+ImageSequenceManager / EgomotionManager / CocManager / MetaActionManager
 ```
 
 ## 使用指南

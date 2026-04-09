@@ -1,176 +1,7 @@
 """Annotation data models."""
 
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import List, Optional
-
-
-@dataclass
-class Annotation:
-    """Represents a single frame annotation.
-
-    Attributes:
-        frame_number: Frame number in the video
-        timestamp: Timestamp in seconds
-        text: Annotation text (behavior reasoning)
-        created_at: Creation timestamp
-    """
-
-    frame_number: int
-    timestamp: float
-    text: str
-    created_at: datetime = field(default_factory=datetime.now)
-
-    def to_dict(self) -> dict:
-        """Convert to dictionary for JSON serialization."""
-        return {
-            "frame_number": self.frame_number,
-            "timestamp": self.timestamp,
-            "text": self.text,
-            "created_at": self.created_at.isoformat(),
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "Annotation":
-        """Create from dictionary."""
-        created_at = data.get("created_at")
-        if created_at:
-            created_at = datetime.fromisoformat(created_at)
-        else:
-            created_at = datetime.now()
-
-        return cls(
-            frame_number=data["frame_number"],
-            timestamp=data["timestamp"],
-            text=data["text"],
-            created_at=created_at,
-        )
-
-
-@dataclass
-class AnnotationFile:
-    """Represents a complete annotation file for a video.
-
-    Attributes:
-        video_id: Unique identifier (UUID) of the video
-        camera_name: Camera name (e.g., "camera_front_wide_120fov")
-        video_path: Path to the video file (zip or direct)
-        created_at: File creation timestamp
-        updated_at: Last update timestamp
-        annotator: Username of the annotator
-        annotations: List of annotations
-    """
-
-    video_id: str
-    camera_name: str
-    video_path: str
-    created_at: datetime = field(default_factory=datetime.now)
-    updated_at: datetime = field(default_factory=datetime.now)
-    annotator: str = "anonymous"
-    annotations: List[Annotation] = field(default_factory=list)
-
-    def add_annotation(
-        self,
-        frame_number: int,
-        timestamp: float,
-        text: str,
-    ) -> Annotation:
-        """Add a new annotation.
-
-        Args:
-            frame_number: Frame number
-            timestamp: Timestamp in seconds
-            text: Annotation text
-
-        Returns:
-            The created Annotation object
-        """
-        annotation = Annotation(
-            frame_number=frame_number,
-            timestamp=timestamp,
-            text=text,
-        )
-        self.annotations.append(annotation)
-        self.updated_at = datetime.now()
-        return annotation
-
-    def remove_annotation(self, frame_number: int) -> bool:
-        """Remove annotation by frame number.
-
-        Args:
-            frame_number: Frame number to remove
-
-        Returns:
-            True if removed, False if not found
-        """
-        for i, ann in enumerate(self.annotations):
-            if ann.frame_number == frame_number:
-                self.annotations.pop(i)
-                self.updated_at = datetime.now()
-                return True
-        return False
-
-    def get_annotation(self, frame_number: int) -> Optional[Annotation]:
-        """Get annotation by frame number.
-
-        Args:
-            frame_number: Frame number
-
-        Returns:
-            Annotation object or None if not found
-        """
-        for ann in self.annotations:
-            if ann.frame_number == frame_number:
-                return ann
-        return None
-
-    def get_annotations_in_range(
-        self, start_frame: int, end_frame: int
-    ) -> List[Annotation]:
-        """Get all annotations within a frame range.
-
-        Args:
-            start_frame: Start frame (inclusive)
-            end_frame: End frame (inclusive)
-
-        Returns:
-            List of annotations in range
-        """
-        return [
-            ann
-            for ann in self.annotations
-            if start_frame <= ann.frame_number <= end_frame
-        ]
-
-    def to_dict(self) -> dict:
-        """Convert to dictionary for JSON serialization."""
-        return {
-            "video_id": self.video_id,
-            "camera_name": self.camera_name,
-            "video_path": self.video_path,
-            "created_at": self.created_at.isoformat(),
-            "updated_at": self.updated_at.isoformat(),
-            "annotator": self.annotator,
-            "annotations": [ann.to_dict() for ann in self.annotations],
-        }
-
-    @classmethod
-    def from_dict(cls, data: dict) -> "AnnotationFile":
-        """Create from dictionary."""
-        created_at = datetime.fromisoformat(data["created_at"])
-        updated_at = datetime.fromisoformat(data["updated_at"])
-
-        annotations = [Annotation.from_dict(ann) for ann in data.get("annotations", [])]
-
-        return cls(
-            video_id=data["video_id"],
-            camera_name=data["camera_name"],
-            video_path=data["video_path"],
-            created_at=created_at,
-            updated_at=updated_at,
-            annotator=data.get("annotator", "anonymous"),
-            annotations=annotations,
-        )
 
 
 @dataclass
@@ -361,4 +192,142 @@ class MetaActionFile:
             action_statistics=data.get("action_statistics", {}),
             keyframe_indices=data.get("keyframe_indices", {}),
             smooth_data=data.get("smooth_data", {}),
+        )
+
+
+@dataclass
+class CocKeyframe:
+    """Represents a single CoC (Chain of Causation) keyframe annotation.
+
+    Attributes:
+        frame_index: Frame index in the video
+        keyframe_index: Original keyframe sequence number (may be -1 for user-created)
+        timestamp_us: Timestamp in microseconds
+        timestamp_sec: Timestamp in seconds
+        long_action: Longitudinal action description (may be empty)
+        lat_action: Lateral action description (may be empty)
+        cot: Chain of Causation text (the actual CoC annotation)
+    """
+
+    frame_index: int
+    keyframe_index: int = -1
+    timestamp_us: int = 0
+    timestamp_sec: float = 0.0
+    long_action: str = ""
+    lat_action: str = ""
+    cot: str = ""
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization (without inference_timestamps)."""
+        return {
+            "keyframe_index": self.keyframe_index,
+            "keyframe_timestamp_us": self.timestamp_us,
+            "keyframe_timestamp_sec": self.timestamp_sec,
+            "frame_index": self.frame_index,
+            "long_action": self.long_action,
+            "lat_action": self.lat_action,
+            "cot": self.cot,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "CocKeyframe":
+        """Create from dictionary."""
+        return cls(
+            keyframe_index=data.get("keyframe_index", -1),
+            timestamp_us=data.get("keyframe_timestamp_us", data.get("timestamp_us", 0)),
+            timestamp_sec=data.get("keyframe_timestamp_sec", data.get("timestamp_sec", 0.0)),
+            frame_index=data.get("frame_index", 0),
+            long_action=data.get("long_action", ""),
+            lat_action=data.get("lat_action", ""),
+            cot=data.get("cot", ""),
+        )
+
+
+@dataclass
+class CocFile:
+    """Represents a complete CoC annotation file for a video.
+
+    Attributes:
+        video_uuid: Unique identifier (UUID) of the video
+        clip_id: Clip ID (same as video_uuid in most cases)
+        num_keyframes: Number of keyframes
+        keyframes: List of CoC keyframes
+    """
+
+    video_uuid: str
+    clip_id: str = ""
+    num_keyframes: int = 0
+    keyframes: List[CocKeyframe] = field(default_factory=list)
+
+    def get_keyframe(self, frame_index: int) -> Optional[CocKeyframe]:
+        """Get keyframe by frame index.
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            CocKeyframe if found, None otherwise
+        """
+        for kf in self.keyframes:
+            if kf.frame_index == frame_index:
+                return kf
+        return None
+
+    def has_keyframe_at(self, frame_index: int) -> bool:
+        """Check if a keyframe exists at the given frame index.
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            True if keyframe exists, False otherwise
+        """
+        return self.get_keyframe(frame_index) is not None
+
+    def add_keyframe(self, keyframe: CocKeyframe):
+        """Add a new keyframe (replaces existing at same frame if any).
+
+        Args:
+            keyframe: CocKeyframe to add
+        """
+        self.keyframes = [kf for kf in self.keyframes if kf.frame_index != keyframe.frame_index]
+        self.keyframes.append(keyframe)
+        self.keyframes.sort(key=lambda kf: kf.frame_index)
+        self.num_keyframes = len(self.keyframes)
+
+    def remove_keyframe(self, frame_index: int) -> bool:
+        """Remove keyframe at frame index.
+
+        Args:
+            frame_index: Frame index
+
+        Returns:
+            True if removed, False if not found
+        """
+        initial_count = len(self.keyframes)
+        self.keyframes = [kf for kf in self.keyframes if kf.frame_index != frame_index]
+        self.num_keyframes = len(self.keyframes)
+        return len(self.keyframes) < initial_count
+
+    def to_dict(self) -> dict:
+        """Convert to dictionary for JSON serialization (without inference_timestamps)."""
+        return {
+            "clip_id": self.clip_id,
+            "video_uuid": self.video_uuid,
+            "num_keyframes": self.num_keyframes,
+            "keyframe_coc_results": [kf.to_dict() for kf in self.keyframes],
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "CocFile":
+        """Create from dictionary."""
+        keyframes = [
+            CocKeyframe.from_dict(kf) for kf in data.get("keyframe_coc_results", [])
+        ]
+
+        return cls(
+            video_uuid=data.get("video_uuid", data.get("clip_id", "")),
+            clip_id=data.get("clip_id", ""),
+            num_keyframes=data.get("num_keyframes", len(keyframes)),
+            keyframes=keyframes,
         )

@@ -1,6 +1,5 @@
 """Annotation panel widget for editing annotations."""
 
-from datetime import datetime
 from enum import Enum
 
 from PySide6.QtCore import Signal, Slot
@@ -9,7 +8,6 @@ from PySide6.QtWidgets import (
     QFormLayout,
     QGroupBox,
     QLabel,
-    QLineEdit,
     QListWidget,
     QPushButton,
     QTextEdit,
@@ -17,7 +15,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from models.annotation import Annotation, MetaActionKeyframe
+from models.annotation import CocKeyframe, MetaActionKeyframe
 
 
 class AnnotationType(Enum):
@@ -30,14 +28,16 @@ class AnnotationPanel(QWidget):
     """Annotation editing panel."""
 
     # Signals
-    annotation_added = Signal(int, float, str)  # frame_number, timestamp, text
-    annotation_removed = Signal(int)  # frame_number
     jump_to_frame = Signal(int)  # frame_number
     annotation_type_changed = Signal(str)  # annotation_type
 
     # Meta-action signals
     meta_action_add_keyframe = Signal(int, int, float, float, float, str, str)  # frame, timestamp_us, speed, accel, curvature, long_action, lat_action
     meta_action_remove_keyframe = Signal(int)  # frame_index
+
+    # CoC signals
+    coc_add = Signal(int, int, float, str)  # frame_index, timestamp_us, timestamp_sec, cot_text
+    coc_remove = Signal(int)  # frame_index
 
     def __init__(self, parent=None):
         """Initialize annotation panel."""
@@ -48,6 +48,10 @@ class AnnotationPanel(QWidget):
         self.current_keyframe: MetaActionKeyframe = None
         self.all_keyframes: list[MetaActionKeyframe] = []
         self.current_vehicle_data = None  # Dict with speed, acceleration, yaw_rate, long_action, lat_action
+
+        # CoC state
+        self.all_coc_keyframes: list[CocKeyframe] = []
+        self.current_coc_keyframe: CocKeyframe = None
 
         self._init_ui()
 
@@ -88,28 +92,48 @@ class AnnotationPanel(QWidget):
         self.coc_panel = QWidget()
         coc_layout = QVBoxLayout()
 
-        # Annotation text input
-        coc_layout.addWidget(QLabel("Annotation Text:"))
-        self.text_input = QTextEdit()
-        self.text_input.setPlaceholderText("Enter behavior reasoning...")
-        self.text_input.setMaximumHeight(100)
-        coc_layout.addWidget(self.text_input)
+        # CoC keyframe info group
+        self.coc_group = QGroupBox("CoC Keyframe")
+        coc_keyframe_layout = QFormLayout()
 
-        # Add button
-        self.add_btn = QPushButton("Add Annotation")
-        self.add_btn.clicked.connect(self._on_add_annotation)
-        coc_layout.addWidget(self.add_btn)
+        self.coc_status_label = QLabel("Not a keyframe")
+        coc_keyframe_layout.addRow("Status:", self.coc_status_label)
 
-        # Annotations list
-        coc_layout.addWidget(QLabel("Existing Annotations:"))
-        self.annotations_list = QListWidget()
-        self.annotations_list.itemDoubleClicked.connect(self._on_item_double_clicked)
-        coc_layout.addWidget(self.annotations_list)
+        # CoC text display (read-only)
+        self.cot_display_label = QLabel("-")
+        self.cot_display_label.setWordWrap(True)
+        coc_keyframe_layout.addRow("CoT:", self.cot_display_label)
 
-        # Delete button
-        self.delete_btn = QPushButton("Delete Selected")
-        self.delete_btn.clicked.connect(self._on_delete_annotation)
-        coc_layout.addWidget(self.delete_btn)
+        # Long/Lat action display (read-only, from original data)
+        self.coc_long_action_label = QLabel("-")
+        coc_keyframe_layout.addRow("Long Action:", self.coc_long_action_label)
+
+        self.coc_lat_action_label = QLabel("-")
+        coc_keyframe_layout.addRow("Lat Action:", self.coc_lat_action_label)
+
+        # CoC text input
+        self.coc_text_input = QTextEdit()
+        self.coc_text_input.setPlaceholderText("Enter CoC text...")
+        self.coc_text_input.setMaximumHeight(80)
+        coc_keyframe_layout.addRow(self.coc_text_input)
+
+        # Buttons
+        self.coc_add_btn = QPushButton("Add CoC Keyframe")
+        self.coc_add_btn.clicked.connect(self._on_coc_add)
+        coc_keyframe_layout.addRow(self.coc_add_btn)
+
+        self.coc_remove_btn = QPushButton("Delete CoC Keyframe")
+        self.coc_remove_btn.clicked.connect(self._on_coc_remove)
+        coc_keyframe_layout.addRow(self.coc_remove_btn)
+
+        self.coc_group.setLayout(coc_keyframe_layout)
+        coc_layout.addWidget(self.coc_group)
+
+        # All CoC keyframes list
+        coc_layout.addWidget(QLabel("All CoC Keyframes:"))
+        self.coc_keyframes_list = QListWidget()
+        self.coc_keyframes_list.itemDoubleClicked.connect(self._on_coc_item_double_clicked)
+        coc_layout.addWidget(self.coc_keyframes_list)
 
         self.coc_panel.setLayout(coc_layout)
 
@@ -196,73 +220,93 @@ class AnnotationPanel(QWidget):
         if self.stacked_widget.currentWidget() == self.meta_action_panel:
             self._update_meta_action_ui()
 
-    def load_annotations(self, annotations: list[Annotation]):
-        """Load annotations into list.
+        # Update CoC UI if visible
+        if self.stacked_widget.currentWidget() == self.coc_panel:
+            self._update_coc_ui()
+
+    # --- CoC methods ---
+
+    def load_coc_keyframes(self, keyframes: list[CocKeyframe]):
+        """Load CoC keyframes into list.
 
         Args:
-            annotations: List of Annotation objects
+            keyframes: List of CocKeyframe objects
         """
-        self.annotations_list.clear()
+        self.all_coc_keyframes = keyframes
+        self.coc_keyframes_list.clear()
 
-        # Sort by frame number
-        sorted_anns = sorted(annotations, key=lambda a: a.frame_number)
+        sorted_kfs = sorted(keyframes, key=lambda kf: kf.frame_index)
 
-        for ann in sorted_anns:
-            item_text = f"Frame {ann.frame_number} ({ann.timestamp:.2f}s): {ann.text}"
-            self.annotations_list.addItem(item_text)
+        for kf in sorted_kfs:
+            cot_preview = (kf.cot[:40] + "...") if len(kf.cot) > 40 else (kf.cot or "(no CoT)")
+            item_text = f"Frame {kf.frame_index} ({kf.timestamp_sec:.2f}s): {cot_preview}"
+            self.coc_keyframes_list.addItem(item_text)
 
-    def clear_annotations(self):
-        """Clear annotations list."""
-        self.annotations_list.clear()
+    def clear_coc_keyframes(self):
+        """Clear CoC keyframes list."""
+        self.coc_keyframes_list.clear()
+        self.all_coc_keyframes = []
+        self.current_coc_keyframe = None
 
-    def get_text(self) -> str:
-        """Get annotation text from input.
+    def _update_coc_ui(self):
+        """Update CoC UI based on current frame."""
+        self.current_coc_keyframe = None
+        for kf in self.all_coc_keyframes:
+            if kf.frame_index == self.current_frame:
+                self.current_coc_keyframe = kf
+                break
 
-        Returns:
-            Annotation text
-        """
-        return self.text_input.toPlainText().strip()
+        if self.current_coc_keyframe:
+            # Current frame is a CoC keyframe
+            self.coc_status_label.setText(f"Frame {self.current_frame} IS a CoC keyframe")
+            self.cot_display_label.setText(self.current_coc_keyframe.cot or "-")
+            self.coc_long_action_label.setText(self.current_coc_keyframe.long_action or "-")
+            self.coc_lat_action_label.setText(self.current_coc_keyframe.lat_action or "-")
 
-    def clear_text(self):
-        """Clear text input."""
-        self.text_input.clear()
+            self.coc_add_btn.setVisible(False)
+            self.coc_remove_btn.setVisible(True)
+            self.coc_text_input.setVisible(False)
+        else:
+            # Current frame is not a CoC keyframe
+            self.coc_status_label.setText(f"Frame {self.current_frame} is NOT a CoC keyframe")
+            self.cot_display_label.setText("-")
+            self.coc_long_action_label.setText("-")
+            self.coc_lat_action_label.setText("-")
+
+            self.coc_add_btn.setVisible(True)
+            self.coc_remove_btn.setVisible(False)
+            self.coc_text_input.setVisible(True)
 
     @Slot()
-    def _on_add_annotation(self):
-        """Handle add annotation button click."""
-        text = self.get_text()
-        if not text:
+    def _on_coc_add(self):
+        """Handle add CoC keyframe button click."""
+        cot_text = self.coc_text_input.toPlainText().strip()
+        if not cot_text:
             return
 
-        self.annotation_added.emit(self.current_frame, self.current_timestamp, text)
-        self.clear_text()
+        timestamp_us = int(self.current_timestamp * 1_000_000)
+        self.coc_add.emit(self.current_frame, timestamp_us, self.current_timestamp, cot_text)
+        self.coc_text_input.clear()
 
     @Slot()
-    def _on_delete_annotation(self):
-        """Handle delete annotation button click."""
-        current_row = self.annotations_list.currentRow()
-        if current_row >= 0:
-            # Get frame number from item text
-            item_text = self.annotations_list.currentItem().text()
-            # Extract frame number from "Frame 123 (12.34s): ..."
-            parts = item_text.split("(")[0].strip()  # "Frame 123"
-            frame_num = int(parts.split()[1])
-
-            self.annotation_removed.emit(frame_num)
+    def _on_coc_remove(self):
+        """Handle delete CoC keyframe button click."""
+        self.coc_remove.emit(self.current_frame)
 
     @Slot()
-    def _on_item_double_clicked(self, item):
-        """Handle double click on annotation item.
+    def _on_coc_item_double_clicked(self, item):
+        """Handle double click on CoC keyframe item.
 
         Args:
             item: List item that was double clicked
         """
-        # Extract frame number from item text
         item_text = item.text()
         parts = item_text.split("(")[0].strip()
         frame_num = int(parts.split()[1])
 
         self.jump_to_frame.emit(frame_num)
+
+    # --- Meta-action methods ---
 
     def set_vehicle_data(self, speed: float, acceleration: float, curvature: float,
                         long_action: str = None, lat_action: str = None):
@@ -312,6 +356,7 @@ class AnnotationPanel(QWidget):
         current_type = self.annotation_type_combo.currentData()
         if current_type == AnnotationType.COC:
             self.stacked_widget.setCurrentWidget(self.coc_panel)
+            self._update_coc_ui()
         else:
             self.stacked_widget.setCurrentWidget(self.meta_action_panel)
             # Update meta-action UI when switching to meta-action panel

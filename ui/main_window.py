@@ -1,7 +1,6 @@
 """Main application window."""
 
 import os
-from collections import defaultdict
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QThread, Slot
@@ -18,13 +17,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from core.annotation_manager import AnnotationManager
+from core.coc_manager import CocManager
 from core.dataset_scanner import DatasetScanner, CACHE_ROOT
 from core.egomotion_manager import EgomotionManager
 from core.image_sequence_manager import ImageSequenceManager
 from core.meta_action_manager import MetaActionManager
 from core.clip_extraction_worker import ClipExtractionWorker
-from models.annotation import Annotation, MetaActionKeyframe
 from models.video import Video
 from ui.widgets.annotation_panel import AnnotationPanel, AnnotationType
 from ui.widgets.extraction_dialog import ExtractionDialog
@@ -53,8 +51,8 @@ class MainWindow(QMainWindow):
 
         # Managers
         self.video_managers = {}  # camera_name -> ImageSequenceManager
-        self.annotation_manager = AnnotationManager()
         self.meta_action_manager = MetaActionManager()
+        self.coc_manager = CocManager()
         self.egomotion_manager = None
         self.dataset_scanner = None
 
@@ -117,12 +115,12 @@ class MainWindow(QMainWindow):
         annotations_panel = QWidget()
         annotations_layout = QVBoxLayout()
         self.annotation_panel = AnnotationPanel()
-        self.annotation_panel.annotation_added.connect(self._on_annotation_added)
-        self.annotation_panel.annotation_removed.connect(self._on_annotation_removed)
         self.annotation_panel.jump_to_frame.connect(self._on_jump_to_frame)
         self.annotation_panel.annotation_type_changed.connect(self._on_annotation_type_changed)
         self.annotation_panel.meta_action_add_keyframe.connect(self._on_meta_action_add_keyframe)
         self.annotation_panel.meta_action_remove_keyframe.connect(self._on_meta_action_remove_keyframe)
+        self.annotation_panel.coc_add.connect(self._on_coc_add)
+        self.annotation_panel.coc_remove.connect(self._on_coc_remove)
         annotations_layout.addWidget(self.annotation_panel)
         annotations_panel.setLayout(annotations_layout)
 
@@ -166,12 +164,6 @@ class MainWindow(QMainWindow):
         open_dataset_action.setShortcut("Ctrl+O")
         open_dataset_action.triggered.connect(self._open_dataset)
         file_menu.addAction(open_dataset_action)
-
-        # Save annotations action
-        save_action = QAction("&Save Annotations", self)
-        save_action.setShortcut("Ctrl+S")
-        save_action.triggered.connect(self._save_annotations)
-        file_menu.addAction(save_action)
 
         file_menu.addSeparator()
 
@@ -245,11 +237,10 @@ class MainWindow(QMainWindow):
                 dataset_path, egomotion_dir_override=str(cache_egomotion_dir)
             )
 
-            # Create annotation and meta-action managers pointing to original dataset labels
-            # (annotations are NOT extracted, they remain in the original dataset)
+            # Create meta-action and CoC managers pointing to original dataset labels
             original_labels_dir = self.data_root / "labels"
-            self.annotation_manager = AnnotationManager(labels_dir=str(original_labels_dir / "coc"))
             self.meta_action_manager = MetaActionManager(labels_dir=str(original_labels_dir))
+            self.coc_manager = CocManager(labels_dir=str(original_labels_dir))
 
             available_chunks = self.dataset_scanner.get_available_chunks()
             self.status_bar.showMessage(
@@ -437,17 +428,14 @@ class MainWindow(QMainWindow):
         if self.current_annotation_type == AnnotationType.META_ACTION:
             self._update_meta_action_ui_for_current_frame()
 
+        # Load CoC keyframes (if any)
+        if self.coc_manager.load(uuid):
+            self.annotation_panel.load_coc_keyframes(self.coc_manager.get_all_keyframes())
+        else:
+            self.annotation_panel.clear_coc_keyframes()
+
         # Load videos in player
         self.multi_camera_player.load_videos(uuid, clip_id=uuid)
-
-        # Load or create annotation file
-        if self.annotation_manager.annotation_exists(video):
-            self.annotation_manager.load(video)
-        else:
-            self.annotation_manager.create_new(video)
-
-        # Load annotations into panel
-        self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
 
         self.status_bar.showMessage(f"Loaded: {video.camera_name} - {video.uuid[:8]}")
 
@@ -601,32 +589,6 @@ class MainWindow(QMainWindow):
                     speed, acceleration, curvature, long_action, lat_action
                 )
 
-    @Slot(int, float, str)
-    def _on_annotation_added(self, frame_number: int, timestamp: float, text: str):
-        """Handle annotation addition.
-
-        Args:
-            frame_number: Frame number
-            timestamp: Timestamp in seconds
-            text: Annotation text
-        """
-        self.annotation_manager.add_annotation(frame_number, timestamp, text)
-        self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
-        self._save_annotations()
-        self.status_bar.showMessage(f"Added annotation at frame {frame_number}")
-
-    @Slot(int)
-    def _on_annotation_removed(self, frame_number: int):
-        """Handle annotation removal.
-
-        Args:
-            frame_number: Frame number
-        """
-        if self.annotation_manager.remove_annotation(frame_number):
-            self.annotation_panel.load_annotations(self.annotation_manager.get_all_annotations())
-            self._save_annotations()
-            self.status_bar.showMessage(f"Removed annotation at frame {frame_number}")
-
     @Slot(int)
     def _on_jump_to_frame(self, frame_number: int):
         """Handle jump to frame request.
@@ -635,14 +597,6 @@ class MainWindow(QMainWindow):
             frame_number: Frame number to jump to
         """
         self.multi_camera_player.go_to_frame(frame_number)
-
-    @Slot()
-    def _save_annotations(self):
-        """Save annotations to file."""
-        if self.annotation_manager.save():
-            self.status_bar.showMessage("Annotations saved")
-        else:
-            self.status_bar.showMessage("Failed to save annotations")
 
     @Slot(str)
     def _on_annotation_type_changed(self, annotation_type: str):
@@ -653,11 +607,54 @@ class MainWindow(QMainWindow):
         """
         if annotation_type == "CoC":
             self.current_annotation_type = AnnotationType.COC
+            # Load CoC data if not already loaded
+            if self.current_video_uuid and not self.coc_manager.is_loaded():
+                if self.coc_manager.load(self.current_video_uuid):
+                    self.annotation_panel.load_coc_keyframes(self.coc_manager.get_all_keyframes())
         else:
             self.current_annotation_type = AnnotationType.META_ACTION
             if self.current_video_uuid and not self.meta_action_manager.is_loaded():
                 if self.meta_action_manager.load(self.current_video_uuid):
                     self.annotation_panel.load_keyframes(self.meta_action_manager.get_all_keyframes())
+
+    @Slot(int, int, float, str)
+    def _on_coc_add(self, frame_index: int, timestamp_us: int, timestamp_sec: float, cot_text: str):
+        """Handle CoC keyframe addition.
+
+        Args:
+            frame_index: Frame index
+            timestamp_us: Timestamp in microseconds
+            timestamp_sec: Timestamp in seconds
+            cot_text: CoC text
+        """
+        if not self.coc_manager.is_loaded():
+            if self.current_video:
+                self.coc_manager.create_new(
+                    video_uuid=self.current_video_uuid,
+                    chunk_id=self.current_video.chunk_id,
+                )
+            else:
+                return
+
+        self.coc_manager.add_keyframe(frame_index, timestamp_us, timestamp_sec, cot_text)
+        self.coc_manager.save()
+        self.annotation_panel.load_coc_keyframes(self.coc_manager.get_all_keyframes())
+        self.status_bar.showMessage(f"Added CoC keyframe at frame {frame_index}")
+
+    @Slot(int)
+    def _on_coc_remove(self, frame_index: int):
+        """Handle CoC keyframe removal.
+
+        Args:
+            frame_index: Frame index
+        """
+        if not self.coc_manager.is_loaded():
+            return
+
+        if self.coc_manager.remove_keyframe(frame_index):
+            self.coc_manager.save()
+            self.annotation_panel.load_coc_keyframes(self.coc_manager.get_all_keyframes())
+            self.status_bar.showMessage(f"Removed CoC keyframe at frame {frame_index}")
 
     @Slot(int, int, float, float, float, str, str)
     def _on_meta_action_add_keyframe(self, frame_index: int, timestamp_us: int, speed: float,

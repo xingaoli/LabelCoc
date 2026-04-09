@@ -23,12 +23,12 @@ LabelCoc/
 │   ├── clip_extraction_worker.py    # QThread 后台提取帧 + egomotion
 │   ├── image_sequence_manager.py    # 从提取后的图像序列加载帧
 │   ├── egomotion_manager.py         # 车辆 egomotion 数据管理
-│   ├── annotation_manager.py        # CoC 文本标注 CRUD
+│   ├── coc_manager.py               # CoC 原始数据集标注 CRUD (分层存储)
 │   └── meta_action_manager.py       # Meta-Action 关键帧标注 CRUD
 │
 ├── models/                          # 数据模型
 │   ├── video.py                     # Video 数据类 (uuid, camera_name, frame_dir, chunk_id)
-│   └── annotation.py                # Annotation, AnnotationFile, MetaActionKeyframe, MetaActionFile
+│   └── annotation.py                # CocKeyframe, CocFile, MetaActionKeyframe, MetaActionFile
 │
 ├── utils/                           # 工具函数
 │   ├── data_loaders.py              # egomotion / 相机标定加载
@@ -108,7 +108,7 @@ main.py
         ├─> ui/widgets/video_list.py        # clip 列表
         ├─> ui/widgets/extraction_dialog.py # 解码进度
         ├─> ui/widgets/annotation_panel.py
-        │     ├─> core/annotation_manager.py
+        │     ├─> core/coc_manager.py
         │     └─> core/meta_action_manager.py
         └─> ui/widgets/vehicle_data_panel.py
               └─> core/egomotion_manager.py
@@ -131,7 +131,7 @@ main.py
 └── labels/
     ├── egomotion_corrected/
     │   └── egomotion.chunk_XXXX.zip   # 内含 {uuid}.egomotion.parquet
-    ├── coc/                             # CoC 文本标注
+    ├── coc/                             # CoC 文本标注 (旧格式)
     │   └── {uuid}.json
     ├── meta_actions/                    # Meta-Action 原始标注 (只读)
     │   └── meta_actions.chunk_XXXX/

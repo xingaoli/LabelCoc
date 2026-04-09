@@ -1,5 +1,39 @@
 # 项目开发日志
 
+## 2026-04-09 CoC 标注功能（原始数据集层）
+
+### 变更动机
+原始数据集 `labels/coc/coc.chunk_XXXX/{uuid}.coc.json` 中已有 CoC 标注数据（`keyframe_coc_results` 列表），但应用未读取显示。需要支持读取原始标注、显示、以及用户添加新标注。
+
+### 完成内容
+
+- **CocKeyframe / CocFile 数据模型** — 新增于 `models/annotation.py`
+  - 解析原始 `keyframe_coc_results` 格式，忽略 `inference_timestamps` 字段
+  - `keyframe_index` 自动递增
+- **CocManager** — 新建 `core/coc_manager.py`
+  - 分层存储：`coc/`（只读原始层）+ `coc_edit/`（可写编辑层）
+  - 加载优先读 edit 层，保存只写 edit 层，原始数据不被修改
+- **AnnotationPanel CoC 面板改造** — 替换旧的无状态文本标注 UI
+  - 显示当前帧 CoC 标注状态和 cot 文本
+  - 输入框 + Add/Delete 按钮
+  - CoC keyframe 列表（双击跳转帧）
+- **MainWindow 集成 CocManager** — 信号/槽连接
+  - 加载 clip 时自动读取原始 CoC 数据
+  - 添加/删除操作即时保存
+- **清理旧代码** — 删除 `Annotation`、`AnnotationFile`、`AnnotationManager`（旧格式已废弃）
+
+### 文件变更
+
+| 文件 | 操作 |
+|------|------|
+| `models/annotation.py` | 修改 — 删除 Annotation/AnnotationFile，新增 CocKeyframe/CocFile |
+| `core/coc_manager.py` | 新建 — CocManager 分层 CRUD |
+| `core/annotation_manager.py` | 删除 |
+| `ui/widgets/annotation_panel.py` | 修改 — CoC 面板改造为 keyframe 模式 |
+| `ui/main_window.py` | 修改 — 集成 CocManager，移除旧 annotation 引用 |
+| `core/__init__.py` | 修改 |
+| `models/__init__.py` | 修改 |
+
 ## 2026-04-09 Meta-Action 关键帧添加修复
 
 ### 变更动机
